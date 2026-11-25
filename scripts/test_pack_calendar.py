@@ -54,6 +54,16 @@ class MonthView(unittest.TestCase):
                                  "top": gp.MONTH_GRID_TOP, "bottom": gp.MONTH_GRID_BOTTOM})
 
 
+class BatteryPage(unittest.TestCase):
+    def test_firmware_key_matches_packer(self):
+        sketch = (pc.ROOT / "firmware/epaper_calendar/epaper_calendar.ino").read_text()
+        found = re.findall(r"constexpr uint32_t kBatteryKey = (\d+);", sketch)
+        self.assertEqual(found, [str(pc.BATTERY_KEY)])
+
+    def test_key_is_not_a_date_or_month(self):
+        self.assertTrue(0 < pc.BATTERY_KEY < 100)
+
+
 class EndToEnd(unittest.TestCase):
     def test_generated_pages_pack_within_budget(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -63,8 +73,8 @@ class EndToEnd(unittest.TestCase):
             gp.main(["-o", str(pages_dir), "--start", "2028-02-29", "--days", "1"])
             pc.main([str(pages_dir), "-o", str(out)])
             pages = pc.read_blob(out.read_bytes())
-            self.assertEqual(sorted(pages), [0, 20270500, 20270530, 20270531, 20270600, 20270601,
-                                             20280200, 20280229])
+            self.assertEqual(sorted(pages), [0, pc.BATTERY_KEY, 20270500, 20270530, 20270531,
+                                             20270600, 20270601, 20280200, 20280229])
             entries = [pc.ENTRY.unpack_from(out.read_bytes(), 16 + 16 * i) for i in range(len(pages))]
             sizes = {key: length for key, _, length, _ in entries}
             # 365 day pages plus 13 month views must fit; keep each well under the average budget.
@@ -77,7 +87,8 @@ class EndToEnd(unittest.TestCase):
             Image.new("RGB", (800, 480), "white").save(d / "notes.png")
             Image.new("RGB", (800, 480), "white").save(d / "2026-11.png")
             Image.new("RGB", (800, 480), "white").save(d / "2026-13.png")
-            self.assertEqual(sorted(pc.collect(d)), [20261100, 20261109])
+            Image.new("RGB", (800, 480), "white").save(d / "battery.png")
+            self.assertEqual(sorted(pc.collect(d)), [pc.BATTERY_KEY, 20261100, 20261109])
             Image.new("RGB", (800, 480), "white").save(d / "2026-11-09.jpg")
             with self.assertRaises(ValueError):
                 pc.collect(d)

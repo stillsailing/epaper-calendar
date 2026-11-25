@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Render one 800 x 480 calendar page per day, a month view per month, and fallback.png.
+"""Render one 800 x 480 calendar page per day, a month view per month, fallback.png and battery.png.
 
 Output feeds pack_calendar.py. Pages use only the panel's six pure colors and
 text is drawn without anti-aliasing, so quantization keeps every pixel exact.
@@ -305,6 +305,35 @@ def render_fallback():
     return image
 
 
+def render_battery():
+    """Shown once when the batteries run low; the device then sleeps until they are replaced."""
+    image, draw = canvas()
+    draw.text((40, 44), "电子日历", font=font("song_black", 30), fill=BLACK, anchor="ls")
+    draw.rectangle((40, 60, 760, 63), fill=BLACK)
+    draw.rectangle((40, 67, 760, 67), fill=BLACK)
+
+    draw.rectangle((70, 120, 160, 120 + 34 + 4 * 50), fill=RED)
+    vertical(draw, 115, 137, "电量不足", "song_black", 46, WHITE)
+
+    # A nearly empty battery.
+    draw.rounded_rectangle((210, 110, 330, 166), radius=8, outline=BLACK, width=5)
+    draw.rectangle((330, 126, 340, 150), fill=BLACK)
+    draw.rectangle((219, 119, 237, 157), fill=RED)
+
+    draw.text((210, 236), "请更换电池", font=font("song_black", 52), fill=BLACK, anchor="ls")
+    draw.text((210, 282), "日历已停止更新，屏幕上的日期不再变化", font=font("hei_bold", 26),
+              fill=RED, anchor="ls")
+    draw.text((210, 340), "从后盖下边抽出电池滑盖，换上 3 节新的 5 号电池。", font=font("hei", 22),
+              fill=BLACK, anchor="ls")
+    draw.text((210, 374), "装好后会自动显示今天的页面。", font=font("hei", 22), fill=BLACK,
+              anchor="ls")
+
+    draw.rectangle((40, 444, 760, 445), fill=BLACK)
+    draw.text((760, 468), "没有时钟模块时，换电池后需要重新校时", font=font("hei", 18), fill=BLACK,
+              anchor="rs")
+    return image
+
+
 def render_range(start, days, style):
     """Yield (date, image) for each day, sharing calendar lookups."""
     lookahead = info.build(start, days + 400)
@@ -334,6 +363,7 @@ def main(argv=None):
 
     args.output.mkdir(parents=True, exist_ok=True)
     render_fallback().save(args.output / "fallback.png")
+    render_battery().save(args.output / "battery.png")
     months = set()
     for day, image in render_range(args.start, args.days, args.style):
         image.save(args.output / f"{day.isoformat()}.png")
@@ -342,7 +372,7 @@ def main(argv=None):
         render_month(year, month).save(args.output / f"{year}-{month:02d}.png")
     last = args.start + timedelta(days=args.days - 1)
     print(f"wrote {args.days} {args.style} pages ({args.start} .. {last}), {len(months)} month "
-          f"views and fallback.png to {args.output}")
+          f"views, fallback.png and battery.png to {args.output}")
 
 
 if __name__ == "__main__":

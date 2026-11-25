@@ -53,6 +53,18 @@ constexpr uint32_t kSettleMs = 1500;        // Wait for further presses before d
 constexpr int64_t kBrowseSeconds = 120;     // Then return to today.
 constexpr uint32_t kSessionIdleMs = 30000;  // DS3231 mode: stay awake after the wake key.
 
+// Battery: three AA cells into the board's 5V pin, measured through a 1 MΩ +
+// 1 MΩ divider (100 nF across the lower resistor) on an ADC1 pin. GPIO34 has no
+// pull resistors, so an unwired pin floats and may read anything: the check
+// stays off until kBatterySense is set. Below kBatteryLowMv the firmware shows
+// the battery page once and sleeps until the wake key or a battery change.
+constexpr bool kBatterySense = false;       // Set true once the divider is wired.
+constexpr uint8_t kBatteryPin = 34;
+constexpr uint32_t kBatteryDivider = 2;     // Battery voltage / pin voltage.
+constexpr uint32_t kBatteryLowMv = 3400;    // About 1.13 V per cell.
+constexpr uint32_t kBatteryAbsentMv = 2500; // Below this: no battery, running from USB.
+constexpr int kBatterySamples = 16;
+
 // Month view: pages are drawn on the Mac; the firmware turns today's cell into
 // a red rounded block with white text while streaming the page out. The grid area mirrors MONTH_GRID_*
 // in scripts/generate_pages.py (scripts/test_pack_calendar.py checks them).
@@ -87,6 +99,9 @@ constexpr uint32_t kTimeSetWindowMs = 5000;
 // Survives deep sleep (not power loss): the page last sent to the panel.
 constexpr uint32_t kNothingShown = UINT32_MAX;
 constexpr uint32_t kShownFallback = 1;  // Not a valid YYYYMMDD.
+// Page key of the "replace the batteries" page (BATTERY_KEY in
+// scripts/pack_calendar.py; test_pack_calendar.py checks they match).
+constexpr uint32_t kBatteryKey = 4;
 RTC_DATA_ATTR uint32_t gShownKey = kNothingShown;
 // Browsing with the buttons: days from today, whether the month view (page
 // key YYYYMM00) is shown, and when to return to today (local epoch seconds).
@@ -187,7 +202,7 @@ bool showPage(uint32_t date) {
   }
   PageRef page;
   const char *error = storeFind(readPartition, gPartition->size, date, page);
-  if (error && date != kFallbackDate) {
+  if (error && date != kFallbackDate && date != kBatteryKey) {
     Serial.printf("[calendar] Page %lu: %s; trying fallback page\n", (unsigned long)date, error);
     error = storeFind(readPartition, gPartition->size, kFallbackDate, page);
     gFrame.on = false;
@@ -484,11 +499,31 @@ void enableButtonWake() {
   esp_sleep_pd_config(ESP_PD_DOMAIN_RTC_PERIPH, ESP_PD_OPTION_ON);  // Keeps the pull-up on.
 }
 
+// Battery voltage in millivolts, or 0 when the check is off or no battery is
+// connected (USB power only).
+uint32_t batteryMillivolts() {
+  if (!kBatterySense) return 0;
+  uint32_t sum = 0;
+  for (int i = 0; i < kBatterySamples; i++) sum += analogReadMilliVolts(kBatteryPin);
+  const uint32_t mv = sum / kBatterySamples * kBatteryDivider;
+  Serial.printf("[calendar] Battery %lu mV\n", (unsigned long)mv);
+  return mv < kBatteryAbsentMv ? 0 : mv;
+}
+
 // Does not return: deep sleep ends in a reset.
 void sleepFor(uint32_t seconds) {
   Serial.printf("[calendar] Deep sleep for %lu s\n", (unsigned long)seconds);
   Serial.flush();
   esp_sleep_enable_timer_wakeup(static_cast<uint64_t>(seconds) * 1000000ULL);
+  enableButtonWake();
+  esp_deep_sleep_start();
+}
+
+// Low battery: no timer, so only the wake key or a battery change (a cold
+// start) wakes the chip. Does not return.
+void sleepUntilWakeKey() {
+  Serial.println("[calendar] Battery low; sleeping until the wake key or new batteries");
+  Serial.flush();
   enableButtonWake();
   esp_deep_sleep_start();
 }
@@ -538,6 +573,20 @@ void setup() {
 
   bool clockOk = readClock(now);
   logClock(clockOk, now);
+
+  // Measured before the refresh, while the cells are unloaded. Once the battery
+  // page is up it stays (the voltage recovers a little at rest) until a cold
+  // start, which is what new batteries cause.
+  const uint32_t battery = batteryMillivolts();
+  if ((!coldStart && gShownKey == kBatteryKey) || (battery && battery < kBatteryLowMv)) {
+    if (gShownKey != kBatteryKey && !faulted) {
+      gFrame.on = false;
+      showPage(kBatteryKey);
+    }
+    gShownKey = kBatteryKey;
+    sleepUntilWakeKey();
+  }
+
   if (faulted) {
     Serial.println("[calendar] Previous run faulted; display update skipped");
     gShownKey = wantedKey(clockOk, now);

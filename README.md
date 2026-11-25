@@ -14,7 +14,7 @@
 | --- | --- |
 | ESP32-L + DESPI-C73 + GDEP073E01 | 已有。接线见 `docs/hardware.md` |
 | DS3231 时钟模块 | I²C 接口，需要另外购买。带纽扣电池座，主电源断开后继续计时。没有它时只能长期插 USB 电源 |
-| 电池 | 尚未确定。ESP32-L 的电池接口和充电电路需要对照实物确认 |
+| 电池 | 3 节 5 号电池（碱性或低自放电镍氢），接 5V 引脚。为什么选 3 节、怎么接、续航估算见 `docs/hardware.md`。不做电量检测，电池耗尽后屏幕停在最后一页；电池仓见 `docs/enclosure.md` |
 
 DS3231 默认接在 GPIO21（SDA）和 GPIO22（SCL），这是 LOLIN32 的默认 I²C 引脚。**这两个引脚在 ESP32-L 排针上是否引出、是否空闲，还没有确认**；如果不能用，修改 `epaper_calendar.ino` 中的 `kRtcSdaPin` / `kRtcSclPin`。
 
@@ -23,7 +23,7 @@ DS3231 默认接在 GPIO21（SDA）和 GPIO22（SCL），这是 LOLIN32 的默�
 ```sh
 python3 -m pip install --user -r scripts/requirements.txt   # Pillow、pyserial（见下方说明）
 
-python3 scripts/generate_pages.py --start 2026-11-09         # 365 张 PNG + fallback.png → .build/pages/
+python3 scripts/generate_pages.py --start 2026-11-09         # 365 张 PNG + fallback.png、battery.png → .build/pages/
 python3 scripts/pack_calendar.py .build/pages                # 压缩打包 → .build/calendar-data.bin
 scripts/compile.sh                                           # 编译固件（不上传）
 ```
@@ -61,7 +61,7 @@ python3 scripts/set_rtc.py /dev/cu.usbserial-XXXX
 - 页面用到的字体都是 macOS 自带的：宋体、冬青黑体、Bodoni 72、DIN Condensed、Futura。文字不做抗锯齿，渲染出来的每个像素都正好是六色之一。
 - 生成页面后，用浏览器打开 `preview/calendar.html` 就能预览：页面上有和外壳一样的 7 个按键（也可以用键盘操作），能把“今天”设成任意日期，旁边显示和固件一样的串口日志。改了页面设计后，重新运行 `generate_pages.py`，再刷新网页即可。
 - 每个月还会生成一张整月月历 `YYYY-MM.png`，给月历键用。13 张约 76 KB。固件按 `generate_pages.py` 里 `MONTH_GRID_*` 的格子位置给今天那一格换色。改月历版式时，要同步修改固件里的 `kMonthGrid*`，测试会检查两边是否一致。
-- 也可以用其他工具设计页面。只要文件名是 `YYYY-MM-DD.png`（月历是 `YYYY-MM.png`），尺寸是 800 × 480，放进同一个目录即可。`fallback.png` 用于时钟未设置或缺少当天页面的情况。
+- 也可以用其他工具设计页面。只要文件名是 `YYYY-MM-DD.png`（月历是 `YYYY-MM.png`），尺寸是 800 × 480，放进同一个目录即可。`fallback.png` 用于时钟未设置或缺少当天页面的情况，`battery.png` 是电量不足时显示的“请更换电池”页面。
 - 黄历风每张页面压缩后约 4 KB，365 天约 1.47 MB，数据分区容量是 2.75 MB（2,818,048 字节）。照片类页面每张约 85 KB，放不下一整年。`pack_calendar.py` 会打印用量，超出容量时直接报错。
 - `pack_calendar.py` 支持 `--fit`、`--rotate`、`--dither`，含义和 `convert_image.py` 相同。
 
@@ -103,6 +103,7 @@ DS3231 模式每次醒来：读取 DS3231 时间 → 如果日期变了，从 Fl
 - **每个日期只刷新一次**：已显示的日期记录在 RTC 内存里，深度睡眠后保留，断电后清空。重新上电会刷新一次。
 - **时钟问题**：DS3231 没有响应，或时间丢失（首次上电、纽扣电池没电）时，显示 `fallback.png`，之后每 6 小时检查一次。
 - **校时**：上电或按复位键后，固件等待 5 秒，接收 `SET YYYY-MM-DD HH:MM:SS` 命令；内部时钟模式下随时都能接收。`set_rtc.py` 打开串口后先直接发送一次；设备没有回应时，再复位板子并在这个窗口内发送。从深度睡眠醒来时不等待。
+- **电量不足**：目前不检测，电池耗尽后屏幕停在最后一次刷新的页面。固件里有可选的电量检测（默认关闭）：接好分压电路并打开 `kBatterySense` 后，每次醒来先测电池电压，低于 3.4 V 时显示 `battery.png`，然后只睡不醒，直到换电池。详见 `docs/hardware.md`。
 - **卡死保护**：厂商的 BUSY 等待没有超时。固件开启了 120 秒任务看门狗：如果刷新卡住，芯片会复位，复位后跳过刷屏，直接睡到第二天。这只能限制电池被持续耗光，**不能修复卡住的原因，也不是过热保护**。看门狗复位时屏幕驱动可能还没关闭。欠压复位后同样跳过刷屏。
 
 ## 在 Arduino IDE 中开发
@@ -112,7 +113,7 @@ DS3231 模式每次醒来：读取 DS3231 时间 → 如果日期变了，从 Fl
 3. 用能传输数据的 USB 线接入 Mac，选择新出现的 `/dev/cu.usbserial-…` 端口。
 4. 串口监视器波特率设为 **115200**。每个阶段都会输出以 `[calendar]` 开头的日志。
 
-2026-11-09 使用 Arduino CLI 1.5.1、ESP32 core 3.3.11 编译：程序 333,540 / 1,310,720 字节（25%），全局变量 23,764 / 327,680 字节（7%）。
+2026-11-17 使用 Arduino CLI 1.5.1、ESP32 core 3.3.11 编译：程序 336,940 / 1,310,720 字节（25%），全局变量 23,852 / 327,680 字节（7%）。
 
 ## 项目结构
 
@@ -124,14 +125,16 @@ DS3231 模式每次醒来：读取 DS3231 时间 → 如果日期变了，从 Fl
 | `firmware/epaper_calendar/partitions.csv` | 4 MB Flash 分区：程序 1.25 MB，页面数据 2.75 MB |
 | `firmware/epaper_calendar/Display_EPD_W21*` | 原样保留的厂商屏幕驱动 |
 | `firmware/epaper_calendar/image.h` | 厂商示例图，原样保留，**不再编译进固件** |
-| `scripts/generate_pages.py` | 生成每日页面 PNG |
+| `scripts/generate_pages.py` | 生成每日页面、月历、fallback 和“请更换电池”页面 PNG |
 | `scripts/pack_calendar.py` | 页面 → 压缩数据文件 |
 | `scripts/convert_image.py` | 单张图片 ↔ 六色 C 数组 / 预览图 |
 | `scripts/compile.sh` | 只编译，不上传 |
 | `scripts/flash_data.sh` | 把页面数据写入已连接开发板的 calendar 分区 |
 | `scripts/set_rtc.py` | 通过 USB 串口校时 |
-| `docs/hardware.md` | GPIO、DS3231 接线、分区与数据格式 |
+| `docs/connectivity.md` | 联网方案草案：手机浏览器配网 + Wi-Fi 每日同步（未实现） |
+| `docs/hardware.md` | GPIO、DS3231 接线、电池供电与电量检测、分区与数据格式 |
 | `preview/calendar.html` | 网页版日历模拟器：显示 `.build/pages/` 里的页面，按键逻辑和固件一致，浏览器直接打开 |
+| `preview/wiring.html` | 接线图：屏幕、DS3231、按键、电池怎么接，附接线表和材料清单，浏览器直接打开 |
 | `enclosure/calendar_frame.scad` | 3D 打印相框模型（OpenSCAD） |
 | `enclosure/build_viewer.py` | 导出 STL，生成 three.js 3D 预览页面 |
 | `enclosure/viewer.html` | 3D 预览页面，浏览器直接打开（由上面的脚本生成） |
@@ -174,7 +177,8 @@ python3 -m unittest discover -s scripts
 2. ~~ESP32-L 的 Flash 大小~~：已经用 `esptool flash-id` 确认是 4 MB（芯片 ESP32-D0WD v1.1，USB 串口芯片 CH340）。
 3. GPIO21/22 是否可用，以及 DS3231 接上后 `set_rtc.py` 能否校时成功。
 4. ~~屏幕方向和实际颜色~~：已确认，显示正常，不需要 `--rotate`。
-5. 深度睡眠电流：需要在电池供电下实测，用来估算续航。电流主要取决于开发板上的稳压芯片、USB 串口芯片和指示灯，代码只能控制 ESP32 本身。
+5. 深度睡眠电流：需要在电池供电下实测，用来估算续航。电流主要取决于开发板上的稳压芯片、USB 串口芯片和指示灯，代码只能控制 ESP32 本身。量法和改法见 `docs/hardware.md` 的“供电”一节。
+7. 电量检测（可选，目前不用）：如果以后接了分压电路、打开 `kBatterySense` 后，看串口日志里的“Battery N mV”和万用表量的电池电压是否一致；再用可调电源或旧电池确认 3.4 V 以下会显示“请更换电池”页面。
 6. 屏幕深度睡眠：厂商代码把深睡眠命令（0x07）注释掉了，目前只发送断电命令（0x02）。是否启用 0x07 来进一步省电，需要对照屏幕资料并在实物上测量后再决定。
 
 调试时不要反复快速复位，以免频繁刷新屏幕。插拔排线、改接线之前先断电。若再次出现异常发热，立即断电检查。

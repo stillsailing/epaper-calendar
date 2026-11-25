@@ -216,6 +216,8 @@ const PARTS = [
   { key: "plate", name: "托板", color: 0xe0b43a, note: "打印 1 件", layer: 2 },
   { key: "boards", name: "电路板", color: 0xc2392f, note: "占位", layer: 2 },
   { key: "lid", name: "后盖", color: 0x2f62b4, note: "打印 1 件", layer: 3, opacity: 0.45 },
+  { key: "door", name: "电池滑盖", color: 0x2f62b4, note: "打印 1 件", layer: 3 },
+  { key: "battery", name: "电池盒", color: 0xc2392f, note: "占位", layer: 3 },
   { key: "foot", name: "支架", color: 0x3b8b58, note: "打印 2 件", layer: null },
 ];
 const hex = (c) => "#" + c.toString(16).padStart(6, "0");
@@ -246,6 +248,7 @@ document.getElementById("todo").innerHTML = [
   ["ESP32-L 板", `${mm(b1[0])} × ${mm(b1[1])}`],
   ["DESPI-C73 转接板", `${mm(b2[0])} × ${mm(b2[1])}`],
   ["按键模块", `${mm(P.keypad[0])} × ${mm(P.keypad[1])}`],
+  ["3 节 5 号电池盒", `${mm(P.battery[0])} × ${mm(P.battery[1])} × ${mm(P.battery[2])}`],
 ].map(([name, v]) => `<li><span>${name}</span><span class="num">${v} mm</span></li>`).join("");
 
 document.getElementById("source").innerHTML =

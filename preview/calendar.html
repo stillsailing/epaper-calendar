@@ -199,6 +199,9 @@ button.text:hover { border-color: var(--accent); }
         <label class="check"><input type="checkbox" id="unset">时钟未设置（显示等待校时页）</label>
       </div>
       <div class="field">
+        <label class="check"><input type="checkbox" id="battery">电池电量不足（取消勾选＝换上新电池）</label>
+      </div>
+      <div class="field">
         <label class="check"><input type="checkbox" id="paper" checked>墨水屏观感（颜色偏淡）</label>
       </div>
       <div class="field">
@@ -249,15 +252,17 @@ function addMonths(d, months) {  // addMonths() in rtc_ds3231.cpp: day clamped
 }
 const dayKey = (d) => { const [y, m, day] = parts(d); return y * 10000 + m * 100 + day; };
 const monthKey = (k) => Math.floor(k / 100) * 100;
+const BATTERY = 4;  // kBatteryKey
 function fileFor(k) {
   if (k === 0) return "fallback.png";
+  if (k === BATTERY) return "battery.png";
   const y = Math.floor(k / 10000), m = Math.floor(k / 100) % 100, d = k % 100;
   return d ? `${y}-${pad(m)}-${pad(d)}.png` : `${y}-${pad(m)}.png`;
 }
 
 const state = {
   today: null, clockOk: true, offset: 0, monthView: false, browseUntil: 0,
-  shown: null, quietUntil: 0, force: false, busy: false,
+  shown: null, quietUntil: 0, force: false, busy: false, batteryLow: false,
 };
 
 // ---- Page store: an <img> per file; a failed load means "no page" ----------
@@ -361,7 +366,7 @@ async function refreshEffect() {
 
 async function showPage(key) {
   let img = await loadPage(key);
-  if (!img && key !== 0) {
+  if (!img && key !== 0 && key !== BATTERY) {
     log(`Page ${key}: not found; trying fallback page`);
     key = 0;
     img = await loadPage(0);
@@ -397,7 +402,8 @@ async function showPage(key) {
 async function service() {
   if (state.busy) return;
   if (Date.now() < state.quietUntil) return;
-  const wanted = wantedKey();
+  // setup(): a low battery shows its page once, then the chip only sleeps.
+  const wanted = state.batteryLow ? BATTERY : wantedKey();
   if (wanted === state.shown && !state.force) return;
   state.busy = true; state.force = false;
   renderStatus();
@@ -412,10 +418,10 @@ function renderStatus() {
   const k = state.shown;
   document.getElementById("st-key").textContent = k === null ? "—" : fileFor(k);
   document.getElementById("st-view").textContent =
-    !state.clockOk ? "等待校时" : state.monthView ? "月历" : state.offset ? "单日（翻看中）" : "单日（今天）";
+    state.batteryLow ? "电量不足（深度睡眠）" : !state.clockOk ? "等待校时" : state.monthView ? "月历" : state.offset ? "单日（翻看中）" : "单日（今天）";
   const left = Math.max(0, Math.ceil((state.browseUntil - Date.now()) / 1000));
   document.getElementById("st-browse").textContent =
-    browsing() && state.clockOk ? `${left} 秒后回到今天` : "";
+    browsing() && state.clockOk && !state.batteryLow ? `${left} 秒后回到今天` : "";
   const busy = document.getElementById("st-busy");
   busy.textContent = state.busy ? "刷新中，按键无效" : "空闲";
   busy.classList.toggle("busy", state.busy);
@@ -437,6 +443,10 @@ async function press(action) {
   b.classList.add("pressed");
   setTimeout(() => b.classList.remove("pressed"), 120);
   if (state.busy) return;  // The firmware does not poll keys during a refresh.
+  if (state.batteryLow) {  // Asleep: only the wake key wakes it, and it sleeps again.
+    if (action === "wake") log("Battery low; sleeping until the wake key or new batteries");
+    return;
+  }
   await onButton(action);
   renderStatus();
 }
@@ -465,6 +475,16 @@ document.getElementById("real-today").addEventListener("click", () => setClock(r
 document.getElementById("unset").addEventListener("change", (e) => {
   state.clockOk = !e.target.checked;
   log(state.clockOk ? "Clock set (simulated)" : "Internal clock not set; run scripts/set_rtc.py");
+});
+document.getElementById("battery").addEventListener("change", (e) => {
+  state.batteryLow = e.target.checked;
+  if (state.batteryLow) {
+    log("Battery 3350 mV");
+  } else {  // New batteries: power loss, a cold start.
+    log("Boot (simulated); new batteries");
+    Object.assign(state, { offset: 0, monthView: false, shown: null, quietUntil: 0 });
+  }
+  renderStatus();
 });
 document.getElementById("paper").addEventListener("change", (e) => {
   document.getElementById("screen").classList.toggle("paper", e.target.checked);

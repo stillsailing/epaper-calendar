@@ -3,14 +3,15 @@
 
 Input is a directory of images named YYYY-MM-DD.png (or .jpg/.bmp), month views
 named YYYY-MM.png, plus an optional fallback.png shown when the clock is unset or
-a date has no page.
+a date has no page and an optional battery.png shown when the batteries run low.
 Each page is quantized with convert_image.py, packed two pixels per byte in
 the panel's own 4-bit codes, and zlib-compressed.
 
 Blob layout (little-endian), read by calendar_store.cpp:
   header  16 B: "ECAL", u16 version=1, u16 count, u16 width, u16 height, u32 total size
   entries 16 B each, sorted by key: u32 YYYYMMDD (YYYYMM00 = month view,
-          0 = fallback), u32 offset,
+          0 = fallback, 4 = battery page; 1-3 are kept for the Wi-Fi
+          setup pages planned in docs/connectivity.md), u32 offset,
           u32 compressed length, u32 CRC-32 of the compressed bytes
   pages   zlib streams, each inflating to 192,000 bytes
 """
@@ -34,6 +35,7 @@ VERSION = 1
 HEADER = struct.Struct("<4sHHHHI")
 ENTRY = struct.Struct("<IIII")
 FALLBACK_DATE = 0
+BATTERY_KEY = 4  # kBatteryKey in epaper_calendar.ino
 PAGE_BYTES = ci.WIDTH * ci.HEIGHT // 2
 
 # Array byte -> nibble sent to the panel, as in the vendor Color_get().
@@ -104,19 +106,21 @@ def partition_size(name="calendar", path=PARTITIONS):
 
 
 def collect(directory):
-    """Return {date key, month key (YYYYMM00) or FALLBACK_DATE: path}."""
+    """Return {date key, month key (YYYYMM00), FALLBACK_DATE or BATTERY_KEY: path}."""
     found = {}
     for path in sorted(directory.iterdir()):
         if path.suffix.lower() not in IMAGE_SUFFIXES:
             continue
         if path.stem == "fallback":
             key = FALLBACK_DATE
+        elif path.stem == "battery":
+            key = BATTERY_KEY
         elif match := NAME_PATTERN.fullmatch(path.stem):
             key = date_key(date(*map(int, match.groups())))
         elif (match := MONTH_PATTERN.fullmatch(path.stem)) and 1 <= int(match[2]) <= 12:
             key = int(match[1]) * 10000 + int(match[2]) * 100
         else:
-            print(f"skipping {path.name}: name is not YYYY-MM-DD, YYYY-MM or fallback",
+            print(f"skipping {path.name}: name is not YYYY-MM-DD, YYYY-MM, fallback or battery",
                   file=sys.stderr)
             continue
         if key in found:
@@ -127,7 +131,8 @@ def collect(directory):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("pages", type=Path, help="directory of YYYY-MM-DD.png, YYYY-MM.png and optional fallback.png")
+    parser.add_argument("pages", type=Path,
+                        help="directory of YYYY-MM-DD.png, YYYY-MM.png, optional fallback.png and battery.png")
     parser.add_argument("-o", "--output", type=Path, default=DEFAULT_OUTPUT)
     parser.add_argument("--fit", choices=ci.FITS, default="exact")
     parser.add_argument("--rotate", type=int, choices=sorted(ci.ROTATIONS), default=0)
@@ -149,11 +154,13 @@ def main(argv=None):
     except (OSError, ValueError) as error:
         parser.exit(1, f"error: {error}\n")
 
-    dated = sorted(k for k in pages if k % 100)
-    months = len(pages) - len(dated) - (FALLBACK_DATE in pages)
+    special = [k for k in (FALLBACK_DATE, BATTERY_KEY) if k in pages]
+    dated = sorted(k for k in pages if k % 100 and k not in special)
+    months = len(pages) - len(dated) - len(special)
     sizes = [ENTRY.unpack_from(blob, HEADER.size + i * ENTRY.size)[2] for i in range(len(pages))]
     print(f"{len(dated)} dated pages, {months} month views"
-          + (" + fallback" if FALLBACK_DATE in pages else " (no fallback)"))
+          + (" + fallback" if FALLBACK_DATE in pages else " (no fallback)")
+          + (" + battery page" if BATTERY_KEY in pages else " (no battery page)"))
     if dated:
         first, last = (date(k // 10000, k // 100 % 100, k % 100) for k in (dated[0], dated[-1]))
         missing = (last - first).days + 1 - len(dated)
