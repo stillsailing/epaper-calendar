@@ -10,10 +10,10 @@
 // Stack, front to back: frame face | panel | foam tape | plate (boards on its
 // back) | free space | lid. The lid is screwed to the frame's corner bosses
 // and presses the plate's pillars, which clamp the panel through the foam.
-// The battery holder is taped inside the lid behind a hole; a sliding door
-// closes the hole and slides out through the lid's bottom edge.
+// The Li-ion cell and its charge + 3.3 V power module are taped inside the
+// lid; the module's USB-C faces a notch in the +X side wall for charging.
 
-part = "assembly"; // [assembly, exploded, frame, plate, lid, door, foot, panel, boards, keypad, battery]
+part = "assembly"; // [assembly, exploded, frame, plate, lid, foot, panel, boards, keypad, battery, power]
 // true: export each part at its assembly position (used by build_viewer.py).
 placed = false;
 
@@ -67,8 +67,8 @@ adapter_board = [45, 30, 1.6, 3, -35, -10, 0];
 /* [Buttons on the top edge, not measured] */
 // The button module's PCB stands parallel to the top wall with its switches
 // facing it. It slides into two grooved guides from the back; the lid holds
-// it in. Seen from the front, left to right: wake, previous month, previous
-// day, today, next day, next month, month view (docs/hardware.md). Frame X points
+// it in. Seen from the front, left to right: month view, previous festival,
+// previous day, today, next day, next festival, unused (docs/hardware.md). Frame X points
 // to the viewer's left, so the largest offset is the leftmost key.
 keypad_x = 0;                 // module centre along the top edge
 keypad_w = 150;               // module PCB width, along the edge (about the panel width - 2 cm)
@@ -82,16 +82,20 @@ key_wall = 1.2;               // wall thickness left in the button recess
 key_proud = 0.5;              // stem past the thinned wall, still below the outer surface
 keypad_guide_w = 3;
 
-/* [Battery: 3 x AA holder, not measured] */
-// An open holder (no cover of its own) taped to the inside of the lid, its open
-// side facing a hole in the lid. The hole matches the holder's cavity so the
-// cells pass through; the holder's rim rests on the lip around the hole.
-battery_holder = [57, 47, 15];  // outer length (along the cells, X), width (Y), height
-battery_open = [53, 45];        // hole in the lid, X by Y
-battery_xy = [50, -38];         // holder centre; +X is the viewer's right seen from the back
-cell = [14.5, 50.5];            // AA diameter, length (stand-in only)
-door_t = 1.2;                   // sliding door, flush with the lid's outer face
-door_overlap = 3;               // door past the hole at the sides and the top end
+/* [Battery and power module: placeholders, not measured] */
+// A Li-ion pouch cell and the charge + 3.3 V/5 V power module (seller image
+// vendor/charge.png), both taped to the inside of the lid, parts facing in. The
+// module's USB-C edge faces the +X wall, which has a notch for the charging
+// plug; the lid closes the notch. The module's on/off key faces in as well, so
+// it is only reachable with the lid off (or through an external button on P1).
+battery = [50, 34, 10];        // pouch length (X), width (Y), thickness: a 2000 mAh stand-in
+battery_xy = [-50, -43];       // centre; +X is the viewer's right seen from the back
+power_module = [45, 30, 13];   // PCB length (X), width (Y), height incl. header pins
+power_xy = [72, -40];          // centre; the USB-C sits on its +X edge
+power_pcb_t = 1.6;
+usb_c = [9, 3.2];              // receptacle width (Y), height (Z)
+usb_plug = [12.5, 7];          // charging plug body, width by height: the notch fits it
+tape_t = 1;                    // double-sided tape under the cell and the module
 
 /* [Lid] */
 cable_x = 0;          // USB cable notch along the bottom edge
@@ -120,13 +124,9 @@ window_w = active_w + 2 * window_margin;
 window_h = active_h + 2 * window_margin;
 window_c = [-panel_w / 2 + active_x + active_w / 2, -panel_h / 2 + active_y + active_h / 2];
 boss_xy = [inner_w / 2 - boss_d / 2, inner_h / 2 - boss_d / 2];
-// Battery door: a dovetail (45° edges) running from the hole to the lid's
-// bottom edge. door_w is its width at the inner (wider) face.
-door_w = battery_open[0] + 2 * door_overlap;
-door_top = battery_xy[1] + battery_open[1] / 2 + door_overlap;  // closed end, Y
-door_bottom = -outer_h / 2;                                    // the lid's bottom edge
-detent_y = door_top - 4;     // bumps in the channel, under the door's closed end
-detent_dx = battery_open[0] / 2 + door_overlap / 2;
+// Charging notch: centred on the module's USB-C, open toward the lid.
+usb_z = z_lid - tape_t - power_pcb_t - usb_c[1] / 2;  // receptacle centre, frame Z
+usb_notch = [usb_plug[0] + 2 * fit, z_lid - (usb_z - usb_plug[1] / 2 - fit)];  // Y, Z
 // Posts under the plate (and pillars above it), along the top and bottom
 // edges between the panel ridge and the wall, clear of the FPC gap and the
 // button module.
@@ -158,7 +158,8 @@ echo(viewer = [
   ["adapter_board", adapter_board],
   ["foot", [foot_w, foot_d, foot_base, foot_slot, foot_pivot[0], foot_pivot[1], tilt]],
   ["keypad", [keypad_w, keypad_h, len(key_offsets)]],
-  ["battery", concat(battery_holder, battery_open)]
+  ["battery", battery],
+  ["power", power_module]
 ]);
 assert(post_xy[1] + post_d / 2 < inner_h / 2 - 0.5, "posts collide with the wall; widen border");
 assert(norm([boss_xy[0] - post_xy[0], boss_xy[1] - post_xy[1]]) > boss_d / 2 + fit + post_d / 2,
@@ -167,30 +168,29 @@ assert(post_xy[0] - post_d / 2 > fpc_x + fpc_w / 2, "posts collide with the FPC 
 assert(switch_h > key_wall + key_proud + 1, "switch too short to reach through the wall");
 assert(keypad_z0 > face_t, "button module taller than the frame depth");
 assert(abs(keypad_x) + keypad_span + fit < post_xy[0] - post_d / 2, "button guides collide with the plate posts");
-// Battery holder: inside the walls, clear of the posts and the boards (their
-// parts stand taller than the space left behind the holder), and the door clear
-// of the USB cable notch and the screw heads.
+// Cell and module: inside the walls, clear of the pillars, the bosses, the
+// boards (their parts stand taller than the space left) and each other; the
+// module's USB-C edge against the +X wall, its notch clear of the bosses.
 function board_box(b) = let(e = b[6] % 180 == 0 ? [b[0], b[1]] : [b[1], b[0]])
   [b[4] - e[0] / 2, b[5] - e[1] / 2, b[4] + e[0] / 2, b[5] + e[1] / 2];
 function overlaps(a, b) = a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3];
-battery_box = [battery_xy[0] - battery_holder[0] / 2, battery_xy[1] - battery_holder[1] / 2,
-               battery_xy[0] + battery_holder[0] / 2, battery_xy[1] + battery_holder[1] / 2];
-assert(battery_holder[0] > battery_open[0] && battery_holder[1] > battery_open[1],
-       "battery hole must be smaller than the holder, which rests on its rim");
-assert(battery_holder[2] < electronics_h - 1, "battery holder deeper than the space behind the plate");
-assert(max(abs(battery_box[0]), abs(battery_box[2])) < inner_w / 2 - 0.5 &&
-       max(abs(battery_box[1]), abs(battery_box[3])) < inner_h / 2 - 0.5, "battery holder outside the walls");
-assert(!overlaps(battery_box, [post_xy[0] - post_d / 2 - fit, -post_xy[1] - post_d / 2 - fit, 1e3, 1e3]) &&
-       !overlaps(battery_box, [-1e3, -1e3, -post_xy[0] + post_d / 2 + fit, -post_xy[1] + post_d / 2 + fit]) &&
-       !overlaps(battery_box, [post_xy[0] - post_d / 2 - fit, -1e3, 1e3, -post_xy[1] + post_d / 2 + fit]) &&
-       !overlaps(battery_box, [-1e3, post_xy[1] - post_d / 2 - fit, -post_xy[0] + post_d / 2 + fit, 1e3]),
-       "battery holder collides with a plate pillar");
-assert(!overlaps(battery_box, board_box(esp32_board)) && !overlaps(battery_box, board_box(adapter_board)),
-       "battery holder overlaps a board");
-assert(battery_xy[0] - door_w / 2 - fit > cable_x + cable_w / 2 ||
-       battery_xy[0] + door_w / 2 + fit < cable_x - cable_w / 2, "battery door crosses the USB cable notch");
-assert(battery_xy[0] + door_w / 2 + fit < boss_xy[0] - screw_head_d / 2 &&
-       battery_xy[0] - door_w / 2 - fit > -boss_xy[0] + screw_head_d / 2, "battery door runs into a screw head");
+function box(size, xy) = [xy[0] - size[0] / 2, xy[1] - size[1] / 2, xy[0] + size[0] / 2, xy[1] + size[1] / 2];
+function inside(b) = max(abs(b[0]), abs(b[2])) < inner_w / 2 - fit && max(abs(b[1]), abs(b[3])) < inner_h / 2 - fit;
+function hits_corners(b) = let(m = fit + max(post_d / 2, boss_d / 2))
+  [for (sx = [-1, 1], sy = [-1, 1], c = [post_xy, boss_xy])
+    if (overlaps(b, [sx * c[0] - m, sy * c[1] - m, sx * c[0] + m, sy * c[1] + m])) 1] != [];
+battery_box = box(battery, battery_xy);
+power_box = box(power_module, power_xy);
+for (b = [battery_box, power_box]) {
+  assert(inside(b), "battery or power module outside the walls");
+  assert(!hits_corners(b), "battery or power module collides with a pillar or a boss");
+  assert(!overlaps(b, board_box(esp32_board)) && !overlaps(b, board_box(adapter_board)),
+         "battery or power module overlaps a board");
+}
+assert(!overlaps(battery_box, power_box), "battery overlaps the power module");
+assert(max(battery[2], power_module[2]) + tape_t < electronics_h - 1, "battery or power module too tall");
+assert(inner_w / 2 - power_box[2] < 1.5, "power module's USB-C edge too far from the +X wall");
+assert(abs(power_xy[1]) + usb_notch[0] / 2 < boss_xy[1] - boss_d / 2 - 1, "charging notch runs into a boss");
 
 module rounded_rect(w, h, r, t) {
   linear_extrude(t) offset(r) square([w - 2 * r, h - 2 * r], center = true);
@@ -264,6 +264,9 @@ module frame() {
     }
     window_cut();
     keypad_cut();
+    // Charging notch in the +X wall, open toward the lid.
+    translate([inner_w / 2 - 1, power_xy[1] - usb_notch[0] / 2, z_lid - usb_notch[1]])
+      cube([wall + 2, usb_notch[0], usb_notch[1] + 1]);
     at_corners(boss_xy) translate([0, 0, z_lid - pilot_depth]) cylinder(d = pilot_d, h = pilot_depth + 1);
   }
 }
@@ -317,17 +320,7 @@ module keyhole() {
   }
 }
 
-// Dovetail prism: `w` wide at z = 0, narrowing by 45° to the top at z = t,
-// running along Y from y0 to y1.
-module dovetail(w, t, y0, y1) {
-  hull() {
-    translate([-w / 2, y0, 0]) cube([w, y1 - y0, 0.01]);
-    translate([-(w - 2 * t) / 2, y0, t - 0.01]) cube([w - 2 * t, y1 - y0, 0.01]);
-  }
-}
-
 // Modeled with the inner side at Z = 0; print it as modeled (outer side up).
-// The door channel's 45° undercut then prints without support.
 module lid() {
   difference() {
     rounded_rect(outer_w, outer_h, corner_r, lid_t);
@@ -337,26 +330,6 @@ module lid() {
     }
     translate([cable_x - cable_w / 2, -outer_h / 2 - 1, -1]) cube([cable_w, wall + 5, lid_t + 2]);
     for (sx = [-1, 1]) translate([sx * keyhole_dx, outer_h / 2 - 25, -1]) keyhole();
-    // Battery hole and the door channel, open at the bottom edge.
-    translate([battery_xy[0] - battery_open[0] / 2, battery_xy[1] - battery_open[1] / 2, -1])
-      cube([battery_open[0], battery_open[1], lid_t + 2]);
-    translate([battery_xy[0], 0, lid_t - door_t])
-      dovetail(door_w + 2 * fit, door_t + 0.5, door_bottom - 1, door_top);
-  }
-  // Detent bumps: the door's holes click over them in the last few millimetres.
-  for (s = [-1, 1]) translate([battery_xy[0] + s * detent_dx, detent_y, lid_t - door_t - 0.01])
-    cylinder(d1 = 2.0, d2 = 1.0, h = 0.45, $fn = 24);
-}
-
-// Sliding battery door, in lid coordinates (inner face at Z = 0). Print it as
-// modeled, inner (wider) face down. Grooves at the bottom edge give a thumb grip.
-module door() {
-  difference() {
-    translate([battery_xy[0], 0, 0]) dovetail(door_w, door_t, door_bottom, door_top - fit);
-    for (s = [-1, 1]) translate([battery_xy[0] + s * detent_dx, detent_y, -1])
-      cylinder(d = 2.4, h = door_t + 2, $fn = 24);
-    for (i = [0 : 2]) translate([battery_xy[0] - 15, door_bottom + 2.5 + i * 2.2, door_t - 0.4])
-      cube([30, 1, 1]);
   }
 }
 
@@ -392,18 +365,22 @@ module board_dummies() {
       cube([b[0], b[1], b[2]]);
 }
 
-// Battery holder with three cells, hanging from the lid's inner face (lid
+// Pouch cell and power module, hanging from the lid's inner face (lid
 // coordinates: Z < 0 is inside the case).
 module battery_dummy() {
-  translate([battery_xy[0], battery_xy[1], 0]) {
-    difference() {
-      translate([-battery_holder[0] / 2, -battery_holder[1] / 2, -battery_holder[2]])
-        cube(battery_holder);
-      translate([-battery_open[0] / 2, -battery_open[1] / 2, -battery_holder[2] + 1.2])
-        cube([battery_open[0], battery_open[1], battery_holder[2]]);
-    }
-    for (i = [-1 : 1]) translate([-cell[1] / 2, i * cell[0], -cell[0] / 2 - 0.3])
-      rotate([0, 90, 0]) cylinder(d = cell[0], h = cell[1]);
+  translate([battery_xy[0], battery_xy[1], -tape_t - battery[2]])
+    linear_extrude(battery[2]) offset(2) square([battery[0] - 4, battery[1] - 4], center = true);
+}
+
+module power_dummy() {
+  l = power_module[0]; w = power_module[1];
+  translate([power_xy[0], power_xy[1], -tape_t]) {
+    translate([-l / 2, -w / 2, -power_pcb_t]) cube([l, w, power_pcb_t]);
+    // USB-C on the +X edge, slightly overhanging it.
+    translate([l / 2 - 7.5, -usb_c[0] / 2, -power_pcb_t - usb_c[1]]) cube([8, usb_c[0], usb_c[1]]);
+    // Header pins (3V3, 5V, GND) along the +Y edge, on/off key near the -Y edge.
+    translate([-l / 2 + 4, w / 2 - 6, -power_module[2]]) cube([l - 16, 5, power_module[2] - power_pcb_t]);
+    translate([0, -w / 2 + 3, -power_pcb_t - 3.5]) cube([6, 3.5, 3.5]);
   }
 }
 
@@ -426,8 +403,8 @@ module assembly(gap) {
   }
   translate([0, 0, z_lid + 3 * gap]) {
     color("#555", 0.8) lid();
-    color("#555") translate([0, 0, lid_t - door_t]) door();
     color("#a33") battery_dummy();
+    color("#a33") power_dummy();
   }
 }
 
@@ -439,8 +416,8 @@ module place(z) {
 if (part == "frame") frame();
 else if (part == "plate") place(z_plate) plate();
 else if (part == "lid") place(z_lid) lid();
-else if (part == "door") place(z_lid + lid_t - door_t) door();
 else if (part == "battery") place(z_lid) battery_dummy();
+else if (part == "power") place(z_lid) power_dummy();
 else if (part == "foot") foot();
 else if (part == "panel") panel_dummy();
 else if (part == "boards") place(z_plate) board_dummies();

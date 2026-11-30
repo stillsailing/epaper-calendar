@@ -8,7 +8,7 @@
 
 namespace {
 
-constexpr uint16_t kVersion = 1;
+constexpr uint16_t kVersion = 2;  // VERSION in pack_calendar.py
 constexpr uint32_t kHeaderSize = 16;
 constexpr uint32_t kEntrySize = 16;
 constexpr uint16_t kWidth = 800;
@@ -30,17 +30,24 @@ uint32_t crc32Update(uint32_t crc, const uint8_t *data, size_t len) {
   return ~crc;
 }
 
-}  // namespace
-
-const char *storeFind(StoreRead read, uint32_t capacity, uint32_t date, PageRef &page) {
+const char *readHeader(StoreRead read, uint32_t capacity, uint16_t &count, uint32_t &total) {
   uint8_t header[kHeaderSize];
   if (capacity < kHeaderSize || !read(0, header, sizeof(header))) return "read failed";
   if (memcmp(header, "ECAL", 4) != 0) return "no calendar data";
   if (le16(header + 4) != kVersion) return "unsupported data version";
-  uint16_t count = le16(header + 6);
-  uint32_t total = le32(header + 12);
+  count = le16(header + 6);
+  total = le32(header + 12);
   if (le16(header + 8) != kWidth || le16(header + 10) != kHeight) return "wrong page size";
   if (total > capacity || kHeaderSize + count * kEntrySize > total) return "corrupt header";
+  return nullptr;
+}
+
+}  // namespace
+
+const char *storeFind(StoreRead read, uint32_t capacity, uint32_t date, PageRef &page) {
+  uint16_t count;
+  uint32_t total;
+  if (const char *error = readHeader(read, capacity, count, total)) return error;
 
   for (uint16_t i = 0; i < count; i++) {
     uint8_t entry[kEntrySize];
@@ -51,6 +58,25 @@ const char *storeFind(StoreRead read, uint32_t capacity, uint32_t date, PageRef 
     return nullptr;
   }
   return "not found";
+}
+
+const char *storeFestival(StoreRead read, uint32_t capacity, uint32_t date, bool forward,
+                          uint32_t &festival) {
+  uint16_t count;
+  uint32_t total;
+  if (const char *error = readHeader(read, capacity, count, total)) return error;
+
+  uint32_t best = 0;
+  for (uint16_t i = 0; i < count; i++) {
+    uint8_t key[4];
+    if (!read(kHeaderSize + i * kEntrySize, key, sizeof(key))) return "read failed";
+    if (le32(key) < kFestivalBase) continue;
+    const uint32_t day = le32(key) - kFestivalBase;
+    if (forward ? day > date && (!best || day < best) : day < date && day > best) best = day;
+  }
+  if (!best) return "not found";
+  festival = best;
+  return nullptr;
 }
 
 const char *storeDecode(StoreRead read, const PageRef &page, ChunkSink sink) {

@@ -31,9 +31,24 @@ class Blob(unittest.TestCase):
         self.assertEqual(pc.read_blob(blob), pages)
         magic, version, count, width, height, total = pc.HEADER.unpack_from(blob)
         self.assertEqual((magic, version, count, width, height, total),
-                         (b"ECAL", 1, 3, 800, 480, len(blob)))
+                         (b"ECAL", 2, 3, 800, 480, len(blob)))
         dates = [pc.ENTRY.unpack_from(blob, 16 + 16 * i)[0] for i in range(count)]
         self.assertEqual(dates, [0, 20261109, 20261110])
+
+    def test_festival_markers(self):
+        pages = {20261225: solid(0xE0), 20270101: solid(0xFF)}
+        blob = pc.build_blob(pages, [20270101, 20261225])
+        self.assertEqual(pc.read_blob(blob), pages)
+        self.assertEqual(pc.blob_festivals(blob), [20261225, 20270101])
+        entries = [pc.ENTRY.unpack_from(blob, 16 + 16 * i) for i in range(4)]
+        self.assertEqual(entries[2:], [(pc.FESTIVAL_BASE + 20261225, 0, 0, 0),
+                                       (pc.FESTIVAL_BASE + 20270101, 0, 0, 0)])
+
+    def test_format_constants_match_firmware(self):
+        store = (pc.ROOT / "firmware/epaper_calendar/calendar_store.cpp").read_text()
+        header = (pc.ROOT / "firmware/epaper_calendar/calendar_store.h").read_text()
+        self.assertEqual(re.findall(r"kVersion = (\d+);", store), [str(pc.VERSION)])
+        self.assertEqual(re.findall(r"kFestivalBase = (\d+);", header), [str(pc.FESTIVAL_BASE)])
 
     def test_corruption_is_detected(self):
         blob = bytearray(pc.build_blob({20261109: solid(0x00)}))
@@ -71,14 +86,34 @@ class EndToEnd(unittest.TestCase):
             # Includes a six-week month (2027-05) and a leap day.
             gp.main(["-o", str(pages_dir), "--start", "2027-05-30", "--days", "3"])
             gp.main(["-o", str(pages_dir), "--start", "2028-02-29", "--days", "1"])
+            # 2028-01-01 is a festival: it gets a page and a marker, kept across both runs.
+            gp.main(["-o", str(pages_dir), "--start", "2028-01-01", "--days", "1"])
             pc.main([str(pages_dir), "-o", str(out)])
             pages = pc.read_blob(out.read_bytes())
+            self.assertEqual(pc.blob_festivals(out.read_bytes()), [20280101])
+            del pages[20280101], pages[20280100]
             self.assertEqual(sorted(pages), [0, pc.BATTERY_KEY, 20270500, 20270530, 20270531,
                                              20270600, 20270601, 20280200, 20280229])
             entries = [pc.ENTRY.unpack_from(out.read_bytes(), 16 + 16 * i) for i in range(len(pages))]
             sizes = {key: length for key, _, length, _ in entries}
             # 365 day pages plus 13 month views must fit; keep each well under the average budget.
             self.assertLess(max(sizes.values()), pc.partition_size() // (366 + 13))
+
+    def test_festival_pages_stay_in_palette_and_budget(self):
+        import calendar_info as info
+        palette = {(0, 0, 0), (255, 255, 255), (255, 255, 0), (255, 0, 0), (0, 0, 255), (0, 255, 0)}
+        days = info.build(date(2026, 12, 1), 365)
+        found = {}
+        for today in days:
+            for name in today.festivals + [today.term]:
+                if name in gp.FESTIVAL_PAGES and name not in found:
+                    found[name] = gp.festival_page(today)
+        self.assertEqual(sorted(found), sorted(gp.FESTIVAL_PAGES))
+        for name, image in found.items():
+            self.assertEqual(image.size, (800, 480), name)
+            self.assertLessEqual({c for _, c in image.getcolors(1 << 16)}, palette, name)
+            packed = pc.pack_nibbles(ci.quantize(image))
+            self.assertLess(len(zlib.compress(packed, 9)), 12000, name)
 
     def test_rejects_duplicate_and_ignores_unrelated_names(self):
         with tempfile.TemporaryDirectory() as tmp:

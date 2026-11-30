@@ -29,39 +29,46 @@ constexpr uint8_t kCsPin = A17;     // GPIO27
 constexpr uint8_t kSckPin = 18;
 constexpr uint8_t kMosiPin = 23;
 
-// DS3231 on I2C. LOLIN32 defaults; not yet confirmed as free on the ESP32-L
-// header. Change both here if the module is wired elsewhere.
+// DS3231 on I2C: the SDA/SCL pins of the ESP32-L header (LOLIN32 defaults),
+// confirmed on hardware. Change both here if the module is wired elsewhere.
 constexpr uint8_t kRtcSdaPin = 21;
 constexpr uint8_t kRtcSclPin = 22;
 
 // Buttons, active low: a key connects its pin to GND (internal pull-ups are on;
 // a module's own pull-ups also work). Power a button module from 3.3 V, never
-// 5 V. All pins have internal pull-ups and none is a strapping pin. Only the
-// wake key can wake the chip from deep sleep (ext0, so it must be an RTC GPIO);
-// the others work while it is awake.
-constexpr uint8_t kWakePin = 32;
-constexpr uint8_t kPrevMonthPin = 33;
-constexpr uint8_t kPrevDayPin = 25;
-constexpr uint8_t kTodayPin = 26;
-constexpr uint8_t kNextDayPin = 4;
-constexpr uint8_t kNextMonthPin = 16;
-constexpr uint8_t kMonthViewPin = 17;
+// 5 V. Every pin is on the ESP32-L headers (silkscreen alias in the comments;
+// GPIO16/17 are not broken out) and has an internal pull-up. GPIO19 is free
+// because the panel's SPI starts without MISO. GPIO5 is a strapping pin, but it
+// only sets SDIO slave timing at reset, so a key held then is harmless. Only the
+// today key can wake the chip from deep sleep (ext0, so it must be an RTC GPIO);
+// the others work while it is awake. Seen from the front, the module's keys run
+// from its silkscreen 1 (left) to 7 (right), matching the cable order gray to
+// red (checked with the board on 2026-11-30). The pins follow the cable so its
+// wires reach the headers without crossing (see preview/wiring.html); the
+// rightmost key (red, MISO, GPIO19) is wired but has no function yet.
+constexpr uint8_t kMonthViewPin = 26;     // A19, gray
+constexpr uint8_t kPrevFestivalPin = 25;  // A18, purple
+constexpr uint8_t kPrevDayPin = 32;       // A4, blue
+constexpr uint8_t kTodayPin = 33;         // A5, green; also wakes the chip
+constexpr uint8_t kNextDayPin = 4;        // T0, yellow
+constexpr uint8_t kNextFestivalPin = 5;   // SS, orange
+constexpr uint8_t kWakePin = kTodayPin;
 // Declared up here, before the prototypes the Arduino preprocessor inserts.
-enum class Action : uint8_t { Wake, PrevMonth, PrevDay, Today, NextDay, NextMonth, MonthView };
+enum class Action : uint8_t { MonthView, PrevFestival, PrevDay, Today, NextDay, NextFestival };
 constexpr uint32_t kDebounceMs = 30;
 constexpr uint32_t kSettleMs = 1500;        // Wait for further presses before drawing.
 constexpr int64_t kBrowseSeconds = 120;     // Then return to today.
-constexpr uint32_t kSessionIdleMs = 30000;  // DS3231 mode: stay awake after the wake key.
+constexpr uint32_t kSessionIdleMs = 30000;  // DS3231 mode: stay awake after the today key.
 
-// Battery: three AA cells into the board's 5V pin, measured through a 1 MΩ +
-// 1 MΩ divider (100 nF across the lower resistor) on an ADC1 pin. GPIO34 has no
+// Battery: planned as a Li-ion cell behind a charge + 3.3 V power module
+// (docs/hardware.md), measured at the cell's + through a 1 MΩ + 1 MΩ divider (100 nF across the lower resistor) on an ADC1 pin. GPIO34 has no
 // pull resistors, so an unwired pin floats and may read anything: the check
 // stays off until kBatterySense is set. Below kBatteryLowMv the firmware shows
-// the battery page once and sleeps until the wake key or a battery change.
+// the battery page once and sleeps until the today key or a restart.
 constexpr bool kBatterySense = false;       // Set true once the divider is wired.
 constexpr uint8_t kBatteryPin = 34;
 constexpr uint32_t kBatteryDivider = 2;     // Battery voltage / pin voltage.
-constexpr uint32_t kBatteryLowMv = 3400;    // About 1.13 V per cell.
+constexpr uint32_t kBatteryLowMv = 3400;    // About 1.13 V per AA cell; a Li-ion cell is nearly empty too.
 constexpr uint32_t kBatteryAbsentMv = 2500; // Below this: no battery, running from USB.
 constexpr int kBatterySamples = 16;
 
@@ -392,12 +399,11 @@ struct Button {
     return now;
   }
 };
-// Left to right on the enclosure, seen from the front.
+// Left to right on the enclosure, seen from the front; the seventh key is unused.
 Button gButtons[] = {
-    {kWakePin, Action::Wake},       {kPrevMonthPin, Action::PrevMonth},
-    {kPrevDayPin, Action::PrevDay}, {kTodayPin, Action::Today},
-    {kNextDayPin, Action::NextDay}, {kNextMonthPin, Action::NextMonth},
-    {kMonthViewPin, Action::MonthView}};
+    {kMonthViewPin, Action::MonthView}, {kPrevFestivalPin, Action::PrevFestival},
+    {kPrevDayPin, Action::PrevDay},     {kTodayPin, Action::Today},
+    {kNextDayPin, Action::NextDay},     {kNextFestivalPin, Action::NextFestival}};
 
 bool gForceRefresh = false;
 uint32_t gQuietUntil = 0;  // millis(); drawing waits while presses keep coming.
@@ -408,6 +414,8 @@ void beginButtons() {
     pinMode(b.pin, INPUT_PULLUP);
     b.down = b.raw = digitalRead(b.pin) == LOW;  // A key already held is not a new press.
     b.changedAt = millis();
+    // A pin that reads low with no key pressed never reports a press: say so.
+    if (b.down) Serial.printf("[calendar] Key on GPIO%u is low at start (held, stuck or miswired)\n", b.pin);
   }
 }
 
@@ -419,34 +427,47 @@ int32_t monthStep(const LocalTime &now, int months) {
   return static_cast<int32_t>((toEpochSeconds(target) - today) / 86400);
 }
 
+// Days from today to the date key `date`.
+int32_t daysUntil(const LocalTime &now, uint32_t date) {
+  const LocalTime today = {now.year, now.month, now.day, 0, 0, 0};
+  const LocalTime target = {static_cast<uint16_t>(date / 10000), static_cast<uint8_t>(date / 100 % 100),
+                            static_cast<uint8_t>(date % 100), 0, 0, 0};
+  return static_cast<int32_t>((toEpochSeconds(target) - toEpochSeconds(today)) / 86400);
+}
+
 void onButton(Action action, bool clockOk, const LocalTime &now) {
-  switch (action) {
-    case Action::Wake:
-      Serial.println("[calendar] Wake key: buttons active");
-      return;
-    case Action::Today:
-      Serial.println("[calendar] Today key: redrawing today");
-      gViewOffset = 0;
-      gMonthView = false;
-      gForceRefresh = true;
-      return;
-    default:
-      break;
+  if (action == Action::Today) {
+    Serial.println("[calendar] Today key: redrawing today");
+    gViewOffset = 0;
+    gMonthView = false;
+    gForceRefresh = true;
+    return;
   }
   if (!clockOk) {
     Serial.println("[calendar] Clock not set; browsing disabled");
     return;
   }
-  // Month keys keep the current view; day keys leave the month view; the month
-  // view key toggles it.
+  // Day keys step a day, or a month in the month view; festival keys jump to the
+  // nearest festival day page; the month view key toggles the view.
   int32_t offset = gViewOffset;
   bool monthView = gMonthView;
   if (action == Action::PrevDay || action == Action::NextDay) {
-    offset += monthView ? 0 : (action == Action::PrevDay ? -1 : 1);
+    const int step = action == Action::PrevDay ? -1 : 1;
+    offset = monthView ? monthStep(now, step) : offset + step;
+  }
+  if (action == Action::PrevFestival || action == Action::NextFestival) {
+    const bool forward = action == Action::NextFestival;
+    const uint32_t from = daysFrom(now, offset);
+    uint32_t festival = 0;
+    if (!findPartition() ||
+        storeFestival(readPartition, gPartition->size, from, forward, festival)) {
+      Serial.printf("[calendar] No festival %s %lu\n", forward ? "after" : "before",
+                    (unsigned long)from);
+      return;
+    }
+    offset = daysUntil(now, festival);
     monthView = false;
   }
-  if (action == Action::PrevMonth) offset = monthStep(now, -1);
-  if (action == Action::NextMonth) offset = monthStep(now, 1);
   if (action == Action::MonthView) monthView = !monthView;
   const uint32_t date = daysFrom(now, offset);
   const uint32_t key = monthView ? monthKey(date) : date;
@@ -485,12 +506,12 @@ bool service() {
   return active;
 }
 
-// Lets the wake key wake the chip. A key held down (or stuck) would wake it
+// Lets the today key wake the chip. A key held down (or stuck) would wake it
 // again immediately, so it is left out until the next sleep.
 void enableButtonWake() {
   const gpio_num_t pin = static_cast<gpio_num_t>(kWakePin);
   if (digitalRead(kWakePin) == LOW) {
-    Serial.println("[calendar] Wake key held; not a wake source this time");
+    Serial.println("[calendar] Today key held; not a wake source this time");
     return;
   }
   esp_sleep_enable_ext0_wakeup(pin, 0);
@@ -519,10 +540,10 @@ void sleepFor(uint32_t seconds) {
   esp_deep_sleep_start();
 }
 
-// Low battery: no timer, so only the wake key or a battery change (a cold
+// Low battery: no timer, so only the today key or a restart (a cold
 // start) wakes the chip. Does not return.
 void sleepUntilWakeKey() {
-  Serial.println("[calendar] Battery low; sleeping until the wake key or new batteries");
+  Serial.println("[calendar] Battery low; sleeping until the today key or a restart");
   Serial.flush();
   enableButtonWake();
   esp_deep_sleep_start();
@@ -594,11 +615,16 @@ void setup() {
     if (gShownKey == wantedKey(clockOk, now)) Serial.println("[calendar] Page already current");
     updateDisplay(clockOk, now);
   }
-  if (buttonWake) onButton(Action::Wake, clockOk, now);
+  // The today key woke the chip: the panel normally shows today already, so it
+  // only starts a session; if a browsed page is still up, it goes back to today.
+  if (buttonWake) {
+    if (browsing()) onButton(Action::Today, clockOk, now);
+    else Serial.println("[calendar] Today key woke the chip: buttons active");
+  }
 
   if (gClock == ClockSource::Internal) return;  // loop() takes over.
 
-  // Stay awake while the buttons are in use after the wake key or power-on.
+  // Stay awake while the buttons are in use after the today key or power-on.
   if (!faulted && (coldStart || buttonWake)) {
     uint32_t lastActive = millis();
     while (millis() - lastActive < kSessionIdleMs) {

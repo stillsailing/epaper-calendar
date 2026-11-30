@@ -10,7 +10,7 @@ enclosure/viewer_template.html, and writes:
                                         the model)
   .build/enclosure/viewer-fragment.html same page without the document
                                         skeleton, for hosts that add their own
-  .build/enclosure/<part>.stl           printable parts (frame, plate, lid, door, foot)
+  .build/enclosure/<part>.stl           printable parts (frame, plate, lid, foot)
 
 Needs OpenSCAD on PATH (brew install --cask openscad@snapshot).
 """
@@ -30,8 +30,8 @@ SCAD = ROOT / "enclosure" / "calendar_frame.scad"
 TEMPLATE = ROOT / "enclosure" / "viewer_template.html"
 VIEWER = ROOT / "enclosure" / "viewer.html"
 OUT = ROOT / ".build" / "enclosure"
-VIEWER_PARTS = ["frame", "keypad", "panel", "plate", "boards", "lid", "door", "battery", "foot"]
-PRINTED_PARTS = ["frame", "plate", "lid", "door", "foot"]
+VIEWER_PARTS = ["frame", "keypad", "panel", "plate", "boards", "lid", "battery", "power", "foot"]
+PRINTED_PARTS = ["frame", "plate", "lid", "foot"]
 PLACEHOLDER = "/*@MODEL@*/null"
 
 

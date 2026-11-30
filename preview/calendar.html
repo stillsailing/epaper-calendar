@@ -199,7 +199,7 @@ button.text:hover { border-color: var(--accent); }
         <label class="check"><input type="checkbox" id="unset">时钟未设置（显示等待校时页）</label>
       </div>
       <div class="field">
-        <label class="check"><input type="checkbox" id="battery">电池电量不足（取消勾选＝换上新电池）</label>
+        <label class="check"><input type="checkbox" id="battery">电池电量不足（取消勾选＝充好电后重启）</label>
       </div>
       <div class="field">
         <label class="check"><input type="checkbox" id="paper" checked>墨水屏观感（颜色偏淡）</label>
@@ -226,17 +226,17 @@ const SETTLE_MS = 1500;          // kSettleMs
 const BROWSE_MS = 120000;        // kBrowseSeconds
 const GRID = { left: 40, right: 760, top: 116, bottom: 436 };  // kMonthGrid*
 const RADIUS = 6;                // kTodayRadius
-const KEYS = [                   // Left to right on the enclosure.
-  { action: "wake", label: "激活", gpio: 32, kbd: "W" },
-  { action: "prevMonth", label: "上一月", gpio: 33, kbd: "↑" },
-  { action: "prevDay", label: "上一天", gpio: 25, kbd: "←" },
-  { action: "today", label: "今天", gpio: 26, kbd: "T" },
+const KEYS = [                   // Left to right on the enclosure; the last key is unused.
+  { action: "monthView", label: "月历", gpio: 26, kbd: "M" },
+  { action: "prevFestival", label: "上个节日", gpio: 25, kbd: "↑" },
+  { action: "prevDay", label: "上一天", gpio: 32, kbd: "←" },
+  { action: "today", label: "今天", gpio: 33, kbd: "T" },
   { action: "nextDay", label: "下一天", gpio: 4, kbd: "→" },
-  { action: "nextMonth", label: "下一月", gpio: 16, kbd: "↓" },
-  { action: "monthView", label: "月历", gpio: 17, kbd: "M" },
+  { action: "nextFestival", label: "下个节日", gpio: 5, kbd: "↓" },
+  { action: "spare", label: "预留", gpio: 19, kbd: "—" },
 ];
-const KEYMAP = { w: "wake", ArrowUp: "prevMonth", ArrowLeft: "prevDay", t: "today",
-  ArrowRight: "nextDay", ArrowDown: "nextMonth", m: "monthView" };
+const KEYMAP = { m: "monthView", ArrowUp: "prevFestival", ArrowLeft: "prevDay", t: "today",
+  ArrowRight: "nextDay", ArrowDown: "nextFestival" };
 
 // Dates are UTC midnights, so day arithmetic never meets a DST change.
 const DAY = 86400000;
@@ -259,6 +259,23 @@ function fileFor(k) {
   const y = Math.floor(k / 10000), m = Math.floor(k / 100) % 100, d = k % 100;
   return d ? `${y}-${pad(m)}-${pad(d)}.png` : `${y}-${pad(m)}.png`;
 }
+
+// Festival days: the markers pack_calendar.py writes from festivals.txt, read
+// here from festivals.js (a page opened from disk cannot fetch() files).
+let festivalList = null;
+function festivals() {
+  if (!festivalList) {
+    festivalList = new Promise((resolve) => {
+      const script = document.createElement("script");
+      script.src = PAGES + "festivals.js";
+      script.onload = () => resolve([...(window.FESTIVALS || [])].sort((a, b) => a - b));
+      script.onerror = () => resolve([]);
+      document.head.append(script);
+    });
+  }
+  return festivalList;
+}
+const fromKey = (k) => utc(Math.floor(k / 10000), Math.floor(k / 100) % 100, k % 100);
 
 const state = {
   today: null, clockOk: true, offset: 0, monthView: false, browseUntil: 0,
@@ -310,7 +327,7 @@ function monthStep(months) {
 }
 
 async function onButton(action) {
-  if (action === "wake") { log("Wake key: buttons active"); return; }
+  if (action === "spare") { log("Unused key (not read by the firmware)"); return; }
   if (action === "today") {
     log("Today key: redrawing today");
     state.offset = 0; state.monthView = false; state.force = true;
@@ -319,11 +336,18 @@ async function onButton(action) {
   if (!state.clockOk) { log("Clock not set; browsing disabled"); return; }
   let offset = state.offset, monthView = state.monthView;
   if (action === "prevDay" || action === "nextDay") {
-    offset += monthView ? 0 : (action === "prevDay" ? -1 : 1);
+    const step = action === "prevDay" ? -1 : 1;
+    offset = monthView ? monthStep(step) : offset + step;
+  }
+  if (action === "prevFestival" || action === "nextFestival") {
+    const forward = action === "nextFestival";
+    const from = dayKey(new Date(state.today.getTime() + offset * DAY));
+    const list = await festivals();
+    const found = forward ? list.find((k) => k > from) : [...list].reverse().find((k) => k < from);
+    if (!found) { log(`No festival ${forward ? "after" : "before"} ${from}`); return; }
+    offset = Math.round((fromKey(found) - state.today) / DAY);
     monthView = false;
   }
-  if (action === "prevMonth") offset = monthStep(-1);
-  if (action === "nextMonth") offset = monthStep(1);
   if (action === "monthView") monthView = !monthView;
   const date = dayKey(new Date(state.today.getTime() + offset * DAY));
   const key = monthView ? monthKey(date) : date;
@@ -443,8 +467,8 @@ async function press(action) {
   b.classList.add("pressed");
   setTimeout(() => b.classList.remove("pressed"), 120);
   if (state.busy) return;  // The firmware does not poll keys during a refresh.
-  if (state.batteryLow) {  // Asleep: only the wake key wakes it, and it sleeps again.
-    if (action === "wake") log("Battery low; sleeping until the wake key or new batteries");
+  if (state.batteryLow) {  // Asleep: only the today key wakes it, and it sleeps again.
+    if (action === "today") log("Battery low; sleeping until the today key or a restart");
     return;
   }
   await onButton(action);
@@ -480,8 +504,8 @@ document.getElementById("battery").addEventListener("change", (e) => {
   state.batteryLow = e.target.checked;
   if (state.batteryLow) {
     log("Battery 3350 mV");
-  } else {  // New batteries: power loss, a cold start.
-    log("Boot (simulated); new batteries");
+  } else {  // Charged and restarted: a cold start.
+    log("Boot (simulated); battery charged");
     Object.assign(state, { offset: 0, monthView: false, shown: null, quietUntil: 0 });
   }
   renderStatus();

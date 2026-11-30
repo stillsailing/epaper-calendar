@@ -7,6 +7,8 @@ Lunar dates, solar terms and festivals come from calendar_info.py.
 """
 
 import argparse
+import math
+import random
 import sys
 from datetime import date, timedelta
 from pathlib import Path
@@ -236,6 +238,311 @@ def poster(today, lookahead, month):
 STYLES = {"almanac": almanac, "grid": grid, "poster": poster}
 
 
+# --- Festival pages ----------------------------------------------------------
+# Major festivals get their own page in place of the day's style: a series of
+# posters sharing one grid. Each uses at most three colors, one large geometric
+# motif (often cropped by the edge), Song-style titles with poems set vertically,
+# and the date block in the same place. Shapes are drawn without anti-aliasing
+# like the text, so pages stay in the six colors and compress well.
+
+MARGIN = 48
+
+
+def star_points(cx, cy, r, inner=0.4, turn=-90):
+    points = []
+    for i in range(10):
+        radius = r if i % 2 == 0 else r * inner
+        angle = math.radians(turn + i * 36)
+        points.append((cx + radius * math.cos(angle), cy + radius * math.sin(angle)))
+    return points
+
+
+def dot(draw, x, y, r, fill):
+    draw.ellipse((x - r, y - r, x + r, y + r), fill=fill)
+
+
+def tracked(draw, xy, text, face, size, fill, tracking):
+    """Letter-spaced text with its baseline at xy[1], starting at xy[0]."""
+    x, y = xy
+    for ch in text:
+        draw.text((x, y), ch, font=font(face, size), fill=fill, anchor="ls")
+        x += draw.textlength(ch, font=font(face, size)) + tracking
+
+
+def column(draw, x, y, text, face, size, fill, spacing=1.18):
+    vertical(draw, x, y, text, face, size, fill, spacing)
+
+
+def date_block(draw, x, y, today, fg, accent):
+    """The shared date block: 2027.02.06 in DIN, then weekday, lunar date and year."""
+    d = today.day
+    draw.text((x, y), f"{d.year}.{d.month:02d}.{d.day:02d}", font=font("din", 30), fill=accent,
+              anchor="ls")
+    lunar = today.lunar
+    draw.text((x + 138, y - 2), f"{today.weekday_name}　农历{lunar.month_name}{lunar.day_name}　"
+              f"{lunar.year_name}{lunar.zodiac}年", font=font("hei", 16), fill=fg, anchor="ls")
+
+
+def date_stack(draw, x, y, today, fg, accent):
+    """The date block right-aligned at x on two lines, for pages whose bottom is taken."""
+    d, lunar = today.day, today.lunar
+    draw.text((x, y), f"{d.year}.{d.month:02d}.{d.day:02d}", font=font("din", 30), fill=accent,
+              anchor="rs")
+    draw.text((x, y + 26), f"{today.weekday_name}　农历{lunar.month_name}{lunar.day_name}　"
+              f"{lunar.year_name}{lunar.zodiac}年", font=font("hei", 16), fill=fg, anchor="rs")
+
+
+def burst(draw, cx, cy, r, color, rays=36, step=14, turn=0):
+    """Firework made of dots along its rays, smaller toward the tips."""
+    for i in range(rays):
+        angle = math.radians(turn + i * 360 / rays)
+        reach = r * (1 if i % 2 == 0 else 0.78)
+        k = 0
+        dist = r * 0.18
+        while dist < reach:
+            size = 3.2 - 2.0 * dist / r
+            dot(draw, cx + dist * math.cos(angle), cy + dist * math.sin(angle), max(size, 1.2), color)
+            dist += step
+            k += 1
+
+
+def rings(draw, cx, cy, radii, color, gap=16, size=2.6):
+    """Concentric rings of evenly spaced dots."""
+    for r in radii:
+        count = max(8, int(2 * math.pi * r / gap))
+        for i in range(count):
+            angle = 2 * math.pi * i / count
+            dot(draw, cx + r * math.cos(angle), cy + r * math.sin(angle), size, color)
+
+
+def seigaiha(draw, top, r, color, background):
+    """青海波: rows of concentric half circles, each row overlapping the one above."""
+    row = 0
+    y = top
+    while y - r < HEIGHT:
+        shift = r if row % 2 else 0
+        for x in range(-2 * r + shift, WIDTH + 2 * r, 2 * r):
+            draw.pieslice((x - r, y - r, x + r, y + r), 180, 360, fill=background)
+            for k in (1.0, 0.72, 0.44, 0.16):
+                rr = r * k
+                draw.arc((x - rr, y - rr, x + rr, y + rr), 180, 360, fill=color, width=3)
+        y += r // 2
+        row += 1
+
+
+def rotated_text(image, center, text, face, size, fill, angle):
+    """Draw text rotated by `angle` degrees (counter-clockwise) centered on `center`."""
+    f = font(face, size)
+    left, top, right, bottom = f.getbbox(text)
+    mask = Image.new("L", (right - left + 8, bottom - top + 8), 0)
+    md = ImageDraw.Draw(mask)
+    md.fontmode = "1"
+    md.text((4 - left, 4 - top), text, font=f, fill=255)
+    mask = mask.rotate(angle, resample=Image.NEAREST, expand=True)
+    image.paste(fill, (int(center[0] - mask.width / 2), int(center[1] - mask.height / 2)), mask)
+
+
+def new_year_page(today):
+    """元旦: the new year in large Bodoni numerals, cropped by the bottom edge, and a red sun."""
+    image, draw = canvas()
+    year = str(today.day.year)
+    draw.text((MARGIN - 6, 545), year[:3], font=font("bodoni", 380), fill=BLACK, anchor="ls")
+    x = MARGIN - 6 + draw.textlength(year[:3], font=font("bodoni", 380))
+    draw.text((x, 545), year[3:], font=font("bodoni", 380), fill=RED, anchor="ls")
+    dot(draw, 676, 120, 64, RED)
+    draw.text((MARGIN, 108), "元旦", font=font("song_black", 64), fill=BLACK, anchor="ls")
+    tracked(draw, (MARGIN + 2, 140), "NEW YEAR'S DAY", "avenir_demi", 16, BLACK, 4)
+    date_block(draw, MARGIN, 192, today, BLACK, RED)
+    return image
+
+
+def new_year_eve_page(today):
+    """除夕: a firework of dots on a black night."""
+    image, draw = canvas(BLACK)
+    burst(draw, 590, 190, 250, YELLOW, rays=40)
+    burst(draw, 300, 96, 96, RED, rays=24, step=11, turn=4)
+    draw.text((MARGIN, 356), "除夕", font=font("song_black", 120), fill=WHITE, anchor="ls")
+    tracked(draw, (MARGIN + 4, 396), "守岁　辞旧迎新", "song_bold", 22, WHITE, 6)
+    date_block(draw, MARGIN, 448, today, WHITE, YELLOW)
+    return image
+
+
+def spring_festival_page(today):
+    """春节: one enormous 春, cropped by the edges, and a poem in a column."""
+    image, draw = canvas(RED)
+    draw.text((590, 236), "春", font=font("song_black", 560), fill=YELLOW, anchor="mm")
+    tracked(draw, (MARGIN, 66), "SPRING FESTIVAL", "avenir_demi", 15, YELLOW, 4)
+    draw.text((MARGIN, 132), f"{today.lunar.zodiac}年大吉", font=font("song_black", 44), fill=YELLOW,
+              anchor="ls")
+    column(draw, MARGIN + 18, 168, "爆竹声中一岁除", "song_bold", 24, YELLOW)
+    column(draw, MARGIN + 58, 168, "春风送暖入屠苏", "song_bold", 24, YELLOW)
+    column(draw, MARGIN + 92, 302, "王安石", "hei", 13, YELLOW)
+    date_block(draw, MARGIN, 452, today, YELLOW, YELLOW)
+    return image
+
+
+def lantern_shape(draw, cx, top, w, h, string, body, trim):
+    draw.line((cx, 0, cx, top), fill=string, width=2)
+    draw.rectangle((cx - w * 0.28, top, cx + w * 0.28, top + 6), fill=trim)
+    draw.rounded_rectangle((cx - w / 2, top + 6, cx + w / 2, top + 6 + h), radius=int(w * 0.45),
+                           fill=body)
+    draw.rectangle((cx - w * 0.28, top + 6 + h, cx + w * 0.28, top + 12 + h), fill=trim)
+    draw.line((cx, top + 12 + h, cx, top + 40 + h), fill=trim, width=3)
+
+
+def lantern_festival_page(today):
+    """元宵节: red lanterns in front of the first full moon."""
+    image, draw = canvas(BLUE)
+    dot(draw, 610, 300, 210, WHITE)
+    for cx, top in ((470, 112), (560, 196), (650, 150), (740, 236)):
+        lantern_shape(draw, cx, top, 56, 70, YELLOW, RED, YELLOW)
+    draw.text((MARGIN, 210), "元宵", font=font("song_black", 110), fill=WHITE, anchor="ls")
+    tracked(draw, (MARGIN + 4, 256), "东风夜放花千树", "song_bold", 24, WHITE, 4)
+    draw.text((MARGIN + 4, 286), "辛弃疾《青玉案·元夕》", font=font("hei", 14), fill=YELLOW, anchor="ls")
+    date_block(draw, MARGIN, 448, today, WHITE, YELLOW)
+    return image
+
+
+def qingming_page(today):
+    """清明: a curtain of willow strands, the poem in columns."""
+    image, draw = canvas()
+    for i, x in enumerate(range(330, 800, 20)):
+        length = 150 + 120 * (0.5 + 0.5 * math.sin(i * 0.55)) + 40 * math.sin(i * 1.7)
+        draw.line((x, 0, x + 6, length), fill=GREEN, width=2)
+        for j in range(30, int(length) - 10, 30):
+            side = 1 if (i + j // 30) % 2 else -1
+            ly = j
+            lx = x + 6 * ly / length
+            draw.line((lx, ly, lx + side * 7, ly + 9), fill=GREEN, width=2)
+    column(draw, MARGIN + 50, 54, "清明", "song_black", 100, BLACK, spacing=1.0)
+    column(draw, MARGIN + 170, 60, "清明时节雨纷纷", "song_bold", 26, BLACK)
+    column(draw, MARGIN + 130, 60, "路上行人欲断魂", "song_bold", 26, BLACK)
+    column(draw, MARGIN + 210, 60, "杜牧", "hei", 14, GREEN)
+    date_block(draw, MARGIN, 452, today, BLACK, GREEN)
+    return image
+
+
+def labour_day_page(today):
+    """劳动节: a constructivist poster, red band on the diagonal."""
+    image, draw = canvas()
+    draw.polygon([(0, 352), (800, 132), (800, 256), (0, 476)], fill=RED)
+    angle = math.degrees(math.atan2(220, 800))
+    rotated_text(image, (430, 302), "劳动最光荣", "song_black", 68, WHITE, angle)
+    draw.text((MARGIN - 4, 210), "5.1", font=font("futura_xb", 190), fill=BLACK, anchor="ls")
+    tracked(draw, (MARGIN, 252), "劳动节　LABOUR DAY", "hei_bold", 18, BLACK, 3)
+    date_stack(draw, 752, 420, today, BLACK, BLACK)
+    return image
+
+
+def dragon_boat_page(today):
+    """端午节: 青海波 waves and a slim dragon boat."""
+    image, draw = canvas()
+    seigaiha(draw, 336, 44, BLUE, WHITE)
+    draw.polygon([(380, 300), (730, 300), (704, 322), (404, 322)], fill=RED)
+    draw.polygon([(730, 300), (760, 254), (776, 258), (748, 306)], fill=RED)
+    draw.polygon([(380, 300), (354, 272), (366, 304)], fill=RED)
+    for x in range(430, 700, 30):
+        dot(draw, x, 290, 7, BLACK)
+    draw.text((MARGIN, 150), "端午", font=font("song_black", 110), fill=BLACK, anchor="ls")
+    tracked(draw, (MARGIN + 4, 194), "五月五日午，赠我一枝艾", "song_bold", 22, BLACK, 2)
+    draw.text((MARGIN + 4, 222), "文天祥《端午即事》", font=font("hei", 14), fill=BLUE, anchor="ls")
+    date_stack(draw, 752, 66, today, BLACK, RED)
+    return image
+
+
+def qixi_page(today):
+    """七夕: a bridge of white dots between two stars."""
+    image, draw = canvas(BLUE)
+    for x, y in scatter(77, 26, (300, 20, 790, 420)):
+        dot(draw, x, y, 1.5, WHITE)
+    cx, cy, rx, ry = 530, 360, 220, 190
+    for i in range(37):
+        angle = math.radians(180 + i * 5)
+        dot(draw, cx + rx * math.cos(angle), cy + ry * math.sin(angle), 3, WHITE)
+    for sx in (cx - rx, cx + rx):
+        draw.polygon(star_points(sx, cy, 16), fill=YELLOW)
+    draw.text((MARGIN, 200), "七夕", font=font("song_black", 110), fill=WHITE, anchor="ls")
+    tracked(draw, (MARGIN + 4, 252), "金风玉露一相逢", "song_bold", 24, WHITE, 4)
+    tracked(draw, (MARGIN + 4, 288), "便胜却人间无数", "song_bold", 24, WHITE, 4)
+    draw.text((MARGIN + 4, 318), "秦观《鹊桥仙》", font=font("hei", 14), fill=YELLOW, anchor="ls")
+    date_block(draw, MARGIN, 448, today, WHITE, YELLOW)
+    return image
+
+
+def mid_autumn_page(today):
+    """中秋节: a huge moon cropped by the edge, thin clouds across it."""
+    image, draw = canvas(BLUE)
+    dot(draw, 650, 260, 220, YELLOW)
+    for x0, x1, y in ((470, 730, 214), (530, 800, 236), (440, 660, 258)):
+        draw.rounded_rectangle((x0, y, x1, y + 8), radius=4, fill=WHITE)
+    column(draw, MARGIN + 50, 50, "中秋", "song_black", 100, WHITE, spacing=1.0)
+    column(draw, MARGIN + 170, 56, "但愿人长久", "song_bold", 26, WHITE)
+    column(draw, MARGIN + 130, 56, "千里共婵娟", "song_bold", 26, WHITE)
+    column(draw, MARGIN + 210, 56, "苏轼", "hei", 14, YELLOW)
+    date_block(draw, MARGIN, 448, today, WHITE, YELLOW)
+    return image
+
+
+def national_day_page(today):
+    """国庆节: concentric rings of dots, like a firework seen from afar."""
+    image, draw = canvas(RED)
+    rings(draw, 660, 230, range(34, 262, 24), YELLOW)
+    dot(draw, 660, 230, 12, YELLOW)
+    draw.text((MARGIN, 200), "国庆", font=font("song_black", 120), fill=YELLOW, anchor="ls")
+    years = today.day.year - 1949
+    tracked(draw, (MARGIN + 4, 246), f"庆祝中华人民共和国成立 {years} 周年", "song_bold", 20, YELLOW, 2)
+    draw.text((MARGIN + 2, 300), f"1949 — {today.day.year}", font=font("din", 34), fill=WHITE,
+              anchor="ls")
+    date_block(draw, MARGIN, 448, today, YELLOW, WHITE)
+    return image
+
+
+def christmas_page(today):
+    """圣诞节: a tree of green stripes with a few red ornaments."""
+    image, draw = canvas()
+    cx, top, bottom = 600, 92, 392
+    for i, y in enumerate(range(top, bottom, 14)):
+        half = 14 + (y - top) * 0.5
+        draw.rectangle((cx - half, y, cx + half, y + 7), fill=GREEN)
+    draw.rectangle((cx - 4, bottom, cx + 4, bottom + 26), fill=BLACK)
+    draw.polygon(star_points(cx, top - 22, 18), fill=YELLOW)
+    for ox, oy in ((574, 176), (640, 246), (548, 318), (668, 360), (612, 302)):
+        dot(draw, ox, oy, 7, RED)
+    draw.text((MARGIN - 4, 170), "Merry", font=font("bodoni", 92), fill=BLACK, anchor="ls")
+    draw.text((MARGIN - 4, 260), "Christmas", font=font("bodoni", 80), fill=BLACK, anchor="ls")
+    tracked(draw, (MARGIN, 306), "圣诞快乐", "song_bold", 26, RED, 8)
+    date_block(draw, MARGIN, 448, today, BLACK, RED)
+    return image
+
+
+def scatter(seed, count, box):
+    """Deterministic pseudo-random points inside box (left, top, right, bottom)."""
+    rng = random.Random(seed)
+    return [(rng.uniform(box[0], box[2]), rng.uniform(box[1], box[3])) for _ in range(count)]
+
+
+FESTIVAL_PAGES = {
+    "元旦": new_year_page, "除夕": new_year_eve_page, "春节": spring_festival_page,
+    "元宵节": lantern_festival_page, "清明": qingming_page, "劳动节": labour_day_page,
+    "端午节": dragon_boat_page, "七夕": qixi_page, "中秋节": mid_autumn_page,
+    "国庆节": national_day_page, "圣诞节": christmas_page,
+}
+
+
+def festival_name(today):
+    """The day's festival with its own page, or None. 清明 is a solar term, not in `festivals`."""
+    for name in today.festivals + [today.term]:
+        if name in FESTIVAL_PAGES:
+            return name
+    return None
+
+
+def festival_page(today):
+    """The festival design for this day, or None."""
+    name = festival_name(today)
+    return FESTIVAL_PAGES[name](today) if name else None
+
+
 def render_month(year, month):
     """Whole-month view (YYYY-MM.png), in the almanac style; the firmware's month key shows it
     and draws a frame around today's cell."""
@@ -306,7 +613,7 @@ def render_fallback():
 
 
 def render_battery():
-    """Shown once when the batteries run low; the device then sleeps until they are replaced."""
+    """Shown once when the battery runs low; the device then sleeps until a restart after charging."""
     image, draw = canvas()
     draw.text((40, 44), "电子日历", font=font("song_black", 30), fill=BLACK, anchor="ls")
     draw.rectangle((40, 60, 760, 63), fill=BLACK)
@@ -320,22 +627,23 @@ def render_battery():
     draw.rectangle((330, 126, 340, 150), fill=BLACK)
     draw.rectangle((219, 119, 237, 157), fill=RED)
 
-    draw.text((210, 236), "请更换电池", font=font("song_black", 52), fill=BLACK, anchor="ls")
+    draw.text((210, 236), "请给电池充电", font=font("song_black", 52), fill=BLACK, anchor="ls")
     draw.text((210, 282), "日历已停止更新，屏幕上的日期不再变化", font=font("hei_bold", 26),
               fill=RED, anchor="ls")
-    draw.text((210, 340), "从后盖下边抽出电池滑盖，换上 3 节新的 5 号电池。", font=font("hei", 22),
+    draw.text((210, 340), "用侧面的 USB-C 口给电池充电，充好后按一下开发板的 RST，", font=font("hei", 22),
               fill=BLACK, anchor="ls")
-    draw.text((210, 374), "装好后会自动显示今天的页面。", font=font("hei", 22), fill=BLACK,
+    draw.text((210, 374), "日历会重新显示今天的页面。", font=font("hei", 22), fill=BLACK,
               anchor="ls")
 
     draw.rectangle((40, 444, 760, 445), fill=BLACK)
-    draw.text((760, 468), "没有时钟模块时，换电池后需要重新校时", font=font("hei", 18), fill=BLACK,
+    draw.text((760, 468), "没有时钟模块时，断电后需要重新校时", font=font("hei", 18), fill=BLACK,
               anchor="rs")
     return image
 
 
-def render_range(start, days, style):
-    """Yield (date, image) for each day, sharing calendar lookups."""
+def render_range(start, days, style, festivals=True):
+    """Yield (date, image, festival name or None) for each day, sharing calendar lookups.
+    Major festivals get their own page unless `festivals` is false."""
     lookahead = info.build(start, days + 400)
     months = {}
     for offset in range(days):
@@ -343,7 +651,30 @@ def render_range(start, days, style):
         key = (today.day.year, today.day.month)
         if key not in months:
             months[key] = info.month_days(*key)
-        yield today.day, STYLES[style](today, lookahead[offset + 1:offset + 400], months[key])
+        name = festival_name(today)
+        page = FESTIVAL_PAGES[name](today) if festivals and name else None
+        if page is None:
+            page = STYLES[style](today, lookahead[offset + 1:offset + 400], months[key])
+        yield today.day, page, name
+
+
+def write_festivals(path, start, days, found):
+    """Merge this run's festival days into festivals.txt (read by pack_calendar.py), replacing
+    whatever the file said about the days just generated. festivals.js carries the same list
+    for preview/calendar.html, which cannot fetch() files when opened from disk."""
+    end = start + timedelta(days=days)
+    entries = {}
+    if path.exists():
+        for line in path.read_text(encoding="utf-8").splitlines():
+            if line.strip() and not line.startswith("#"):
+                day, _, name = line.partition(" ")
+                if not start <= date.fromisoformat(day) < end:
+                    entries[day] = name
+    entries.update({day.isoformat(): name for day, name in found})
+    path.write_text("# Days the festival keys jump between (generate_pages.py).\n" +
+                    "".join(f"{day} {entries[day]}\n" for day in sorted(entries)), encoding="utf-8")
+    keys = ", ".join(day.replace("-", "") for day in sorted(entries))
+    path.with_suffix(".js").write_text(f"window.FESTIVALS = [{keys}];\n", encoding="utf-8")
 
 
 def main(argv=None):
@@ -353,6 +684,8 @@ def main(argv=None):
                         help="first day, YYYY-MM-DD (default: today)")
     parser.add_argument("--days", type=int, default=365, help="number of days (default: 365)")
     parser.add_argument("--style", choices=sorted(STYLES), default="almanac")
+    parser.add_argument("--no-festivals", dest="festivals", action="store_false",
+                        help="use the day's style on festivals too")
     args = parser.parse_args(argv)
 
     try:
@@ -364,15 +697,18 @@ def main(argv=None):
     args.output.mkdir(parents=True, exist_ok=True)
     render_fallback().save(args.output / "fallback.png")
     render_battery().save(args.output / "battery.png")
-    months = set()
-    for day, image in render_range(args.start, args.days, args.style):
+    months, found = set(), []
+    for day, image, festival in render_range(args.start, args.days, args.style, args.festivals):
         image.save(args.output / f"{day.isoformat()}.png")
         months.add((day.year, day.month))
+        if festival:
+            found.append((day, festival))
+    write_festivals(args.output / "festivals.txt", args.start, args.days, found)
     for year, month in sorted(months):
         render_month(year, month).save(args.output / f"{year}-{month:02d}.png")
     last = args.start + timedelta(days=args.days - 1)
     print(f"wrote {args.days} {args.style} pages ({args.start} .. {last}), {len(months)} month "
-          f"views, fallback.png and battery.png to {args.output}")
+          f"views, fallback.png, battery.png and {len(found)} festival days to {args.output}")
 
 
 if __name__ == "__main__":

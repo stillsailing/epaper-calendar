@@ -9,6 +9,9 @@
 
 constexpr uint32_t kFallbackDate = 0;
 constexpr uint32_t kPageBytes = 800 * 480 / 2;  // Two 4-bit pixels per byte.
+// Festival markers: index entries keyed kFestivalBase + YYYYMMDD with no page
+// data, one per festival day (FESTIVAL_BASE in pack_calendar.py).
+constexpr uint32_t kFestivalBase = 100000000;
 
 struct PageRef {
   uint32_t date;    // YYYYMMDD, or kFallbackDate.
@@ -24,6 +27,11 @@ using ChunkSink = void (*)(const uint8_t *data, size_t len);
 
 // Finds the page for `date`. Returns "not found" when the date is absent.
 const char *storeFind(StoreRead read, uint32_t capacity, uint32_t date, PageRef &page);
+
+// Finds the nearest festival day strictly after (`forward`) or before `date`.
+// Returns "not found" when there is none in that direction.
+const char *storeFestival(StoreRead read, uint32_t capacity, uint32_t date, bool forward,
+                          uint32_t &festival);
 
 // Inflates a page, passing the panel bytes to `sink` (may be nullptr to only
 // verify). Succeeds only if the CRC matches and exactly kPageBytes come out.

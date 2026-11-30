@@ -4,15 +4,19 @@
 Input is a directory of images named YYYY-MM-DD.png (or .jpg/.bmp), month views
 named YYYY-MM.png, plus an optional fallback.png shown when the clock is unset or
 a date has no page and an optional battery.png shown when the batteries run low.
+An optional festivals.txt (lines "YYYY-MM-DD name", written by generate_pages.py)
+lists the days the festival keys jump between.
 Each page is quantized with convert_image.py, packed two pixels per byte in
 the panel's own 4-bit codes, and zlib-compressed.
 
 Blob layout (little-endian), read by calendar_store.cpp:
-  header  16 B: "ECAL", u16 version=1, u16 count, u16 width, u16 height, u32 total size
+  header  16 B: "ECAL", u16 version=2, u16 count, u16 width, u16 height, u32 total size
   entries 16 B each, sorted by key: u32 YYYYMMDD (YYYYMM00 = month view,
           0 = fallback, 4 = battery page; 1-3 are kept for the Wi-Fi
           setup pages planned in docs/connectivity.md), u32 offset,
-          u32 compressed length, u32 CRC-32 of the compressed bytes
+          u32 compressed length, u32 CRC-32 of the compressed bytes.
+          Festival markers follow the pages: key 100000000 + YYYYMMDD, offset,
+          length and CRC all 0, one per festival day that has a page.
   pages   zlib streams, each inflating to 192,000 bytes
 """
 
@@ -31,11 +35,13 @@ PARTITIONS = ROOT / "firmware/epaper_calendar/partitions.csv"
 DEFAULT_OUTPUT = ROOT / ".build/calendar-data.bin"
 
 MAGIC = b"ECAL"
-VERSION = 1
+VERSION = 2
 HEADER = struct.Struct("<4sHHHHI")
 ENTRY = struct.Struct("<IIII")
 FALLBACK_DATE = 0
 BATTERY_KEY = 4  # kBatteryKey in epaper_calendar.ino
+FESTIVAL_BASE = 100_000_000  # kFestivalBase in calendar_store.h
+FESTIVALS_FILE = "festivals.txt"
 PAGE_BYTES = ci.WIDTH * ci.HEIGHT // 2
 
 # Array byte -> nibble sent to the panel, as in the vendor Color_get().
@@ -63,18 +69,27 @@ def date_key(day):
     return day.year * 10000 + day.month * 100 + day.day
 
 
-def build_blob(pages):
-    """pages: {date_key: palette bytes (one per pixel)} -> blob bytes."""
+def build_blob(pages, festivals=()):
+    """pages: {date_key: palette bytes (one per pixel)}, festivals: date keys -> blob bytes."""
     keys = sorted(pages)
-    offset = HEADER.size + ENTRY.size * len(keys)
+    markers = sorted(set(festivals))
+    offset = HEADER.size + ENTRY.size * (len(keys) + len(markers))
     entries, payloads = [], []
     for key in keys:
         compressed = zlib.compress(pack_nibbles(pages[key]), 9)
         entries.append(ENTRY.pack(key, offset, len(compressed), zlib.crc32(compressed)))
         payloads.append(compressed)
         offset += len(compressed)
-    header = HEADER.pack(MAGIC, VERSION, len(keys), ci.WIDTH, ci.HEIGHT, offset)
+    entries += [ENTRY.pack(FESTIVAL_BASE + key, 0, 0, 0) for key in markers]
+    header = HEADER.pack(MAGIC, VERSION, len(entries), ci.WIDTH, ci.HEIGHT, offset)
     return header + b"".join(entries) + b"".join(payloads)
+
+
+def blob_festivals(blob):
+    """Festival date keys marked in a blob."""
+    count = HEADER.unpack_from(blob)[2]
+    keys = [ENTRY.unpack_from(blob, HEADER.size + i * ENTRY.size)[0] for i in range(count)]
+    return [key - FESTIVAL_BASE for key in keys if key >= FESTIVAL_BASE]
 
 
 def read_blob(blob):
@@ -87,6 +102,8 @@ def read_blob(blob):
     pages = {}
     for i in range(count):
         key, offset, length, crc = ENTRY.unpack_from(blob, HEADER.size + i * ENTRY.size)
+        if key >= FESTIVAL_BASE:
+            continue
         compressed = blob[offset:offset + length]
         if zlib.crc32(compressed) != crc:
             raise ValueError(f"CRC mismatch for {key}")
@@ -129,6 +146,26 @@ def collect(directory):
     return found
 
 
+def read_festivals(directory, pages):
+    """Date keys from festivals.txt that have a day page; others are reported and skipped."""
+    path = directory / FESTIVALS_FILE
+    if not path.exists():
+        return []
+    keys = []
+    for line in path.read_text(encoding="utf-8").splitlines():
+        if not line.strip() or line.startswith("#"):
+            continue
+        match = NAME_PATTERN.match(line.strip())
+        if not match:
+            raise ValueError(f"{FESTIVALS_FILE}: cannot read {line!r}")
+        key = date_key(date(*map(int, match.groups())))
+        if key in pages:
+            keys.append(key)
+        else:
+            print(f"skipping festival {line.strip()}: no page for that day", file=sys.stderr)
+    return keys
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("pages", type=Path,
@@ -149,7 +186,8 @@ def main(argv=None):
             with ci.Image.open(path) as image:
                 pages[key] = ci.quantize(
                     ci.prepare(image, args.fit, args.rotate, args.background), args.dither)
-        blob = build_blob(pages)
+        festivals = read_festivals(args.pages, pages)
+        blob = build_blob(pages, festivals)
         capacity = partition_size()
     except (OSError, ValueError) as error:
         parser.exit(1, f"error: {error}\n")
@@ -165,6 +203,7 @@ def main(argv=None):
         first, last = (date(k // 10000, k // 100 % 100, k % 100) for k in (dated[0], dated[-1]))
         missing = (last - first).days + 1 - len(dated)
         print(f"range {first} .. {last}" + (f", {missing} days without a page" if missing else ""))
+    print(f"{len(festivals)} festival days marked for the festival keys")
     print(f"pages: average {sum(sizes) // len(sizes):,} B, largest {max(sizes):,} B")
     print(f"total {len(blob):,} B of {capacity:,} B partition ({len(blob) * 100 / capacity:.1f}%)")
     if len(blob) > capacity:
