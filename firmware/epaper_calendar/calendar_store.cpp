@@ -8,7 +8,7 @@
 
 namespace {
 
-constexpr uint16_t kVersion = 2;  // VERSION in pack_calendar.py
+constexpr uint16_t kVersion = 3;  // VERSION in pack_calendar.py
 constexpr uint32_t kHeaderSize = 16;
 constexpr uint32_t kEntrySize = 16;
 constexpr uint16_t kWidth = 800;
@@ -58,6 +58,18 @@ const char *storeFind(StoreRead read, uint32_t capacity, uint32_t date, PageRef 
     return nullptr;
   }
   return "not found";
+}
+
+const char *storeText(StoreRead read, uint32_t capacity, uint32_t key, char *dst, size_t size) {
+  PageRef entry;
+  if (const char *error = storeFind(read, capacity, key, entry)) return error;
+  if (entry.length >= size) return "text too long";
+  if (!read(entry.offset, dst, entry.length)) return "read failed";
+  if (crc32Update(0, reinterpret_cast<const uint8_t *>(dst), entry.length) != entry.crc) {
+    return "CRC mismatch";
+  }
+  dst[entry.length] = '\0';
+  return nullptr;
 }
 
 const char *storeFestival(StoreRead read, uint32_t capacity, uint32_t date, bool forward,

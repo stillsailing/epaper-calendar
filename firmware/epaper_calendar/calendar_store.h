@@ -28,6 +28,10 @@ using ChunkSink = void (*)(const uint8_t *data, size_t len);
 // Finds the page for `date`. Returns "not found" when the date is absent.
 const char *storeFind(StoreRead read, uint32_t capacity, uint32_t date, PageRef &page);
 
+// Copies a text entry (raw bytes with a CRC, not a page; for example the Wi-Fi
+// setup hotspot) into `dst` as a C string.
+const char *storeText(StoreRead read, uint32_t capacity, uint32_t key, char *dst, size_t size);
+
 // Finds the nearest festival day strictly after (`forward`) or before `date`.
 // Returns "not found" when there is none in that direction.
 const char *storeFestival(StoreRead read, uint32_t capacity, uint32_t date, bool forward,

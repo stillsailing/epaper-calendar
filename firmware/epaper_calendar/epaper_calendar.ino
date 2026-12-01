@@ -9,11 +9,16 @@
 #include "Display_EPD_W21.h"
 #include "Display_EPD_W21_spi.h"
 #include "calendar_store.h"
+#include "net_sync.h"
+#include "page_cache.h"
+#include "provision.h"
 #include "rtc_ds3231.h"
 
 // ESP32-L + DESPI-C73 + GDEP073E01. Select WEMOS LOLIN32 in Arduino IDE.
 // Pages come from the "calendar" flash partition (see partitions.csv and
-// scripts/pack_calendar.py); the vendor image.h is kept but not compiled in.
+// scripts/pack_calendar.py), and day pages downloaded over Wi-Fi (PNG, in the
+// "cache" partition) take precedence; the vendor image.h is kept but not
+// compiled in.
 #if !defined(CONFIG_IDF_TARGET_ESP32)
 #error "This sketch targets the classic ESP32. Select WEMOS LOLIN32, not ESP32-S3."
 #endif
@@ -34,37 +39,57 @@ constexpr uint8_t kMosiPin = 23;
 constexpr uint8_t kRtcSdaPin = 21;
 constexpr uint8_t kRtcSclPin = 22;
 
-// Buttons, active low: a key connects its pin to GND (internal pull-ups are on;
-// a module's own pull-ups also work). Power a button module from 3.3 V, never
-// 5 V. Every pin is on the ESP32-L headers (silkscreen alias in the comments;
-// GPIO16/17 are not broken out) and has an internal pull-up. GPIO19 is free
-// because the panel's SPI starts without MISO. GPIO5 is a strapping pin, but it
-// only sets SDIO slave timing at reset, so a key held then is harmless. Only the
-// today key can wake the chip from deep sleep (ext0, so it must be an RTC GPIO);
-// the others work while it is awake. Seen from the front, the module's keys run
-// from its silkscreen 1 (left) to 7 (right), matching the cable order gray to
-// red (checked with the board on 2026-11-30). The pins follow the cable so its
-// wires reach the headers without crossing (see preview/wiring.html); the
-// rightmost key (red, MISO, GPIO19) is wired but has no function yet.
+// Buttons, active high: a key connects its pin to 3.3 V. The HS-KEY7P module
+// has a resistor from each key pin to its V pin, so its G goes to 3V3 and its V
+// to GND, which turns those resistors into pull-downs (internal pull-downs are
+// on too). Never put 5 V on the module. Any key wakes the chip from deep sleep
+// (ext1, "any high"; the classic ESP32 has no "any low", which is why the keys
+// are active high) and then acts as if pressed, so every pin is an RTC GPIO with
+// an internal pull-down. Every pin is on the ESP32-L headers (silkscreen alias
+// in the comments). GPIO2 and GPIO15 are strapping pins: a pulled-down GPIO2 is
+// the default, and a pulled-down GPIO15 only silences the ROM boot messages.
+// Seen from the front, the module's keys run from its silkscreen 1 (left) to 7
+// (right), matching the cable order gray to red (checked with the board on
+// 2026-11-30). The pins follow the cable so its wires reach the headers without
+// crossing (see preview/wiring.html). The rightmost key starts Wi-Fi setup when
+// held (docs/connectivity.md).
 constexpr uint8_t kMonthViewPin = 26;     // A19, gray
 constexpr uint8_t kPrevFestivalPin = 25;  // A18, purple
 constexpr uint8_t kPrevDayPin = 32;       // A4, blue
-constexpr uint8_t kTodayPin = 33;         // A5, green; also wakes the chip
+constexpr uint8_t kTodayPin = 33;         // A5, green
 constexpr uint8_t kNextDayPin = 4;        // T0, yellow
-constexpr uint8_t kNextFestivalPin = 5;   // SS, orange
-constexpr uint8_t kWakePin = kTodayPin;
+constexpr uint8_t kNextFestivalPin = 2;   // T2, orange
+constexpr uint8_t kWifiSetupPin = 15;     // T3, red; hold for Wi-Fi setup
+constexpr int kKeyDown = HIGH;
 // Declared up here, before the prototypes the Arduino preprocessor inserts.
-enum class Action : uint8_t { MonthView, PrevFestival, PrevDay, Today, NextDay, NextFestival };
+enum class Action : uint8_t { MonthView, PrevFestival, PrevDay, Today, NextDay, NextFestival, WifiSetup };
 constexpr uint32_t kDebounceMs = 30;
 constexpr uint32_t kSettleMs = 1500;        // Wait for further presses before drawing.
 constexpr int64_t kBrowseSeconds = 120;     // Then return to today.
-constexpr uint32_t kSessionIdleMs = 30000;  // DS3231 mode: stay awake after the today key.
+constexpr uint32_t kSessionIdleMs = 30000;  // DS3231 mode: stay awake after a key wakes the chip.
+// Wi-Fi setup: hold the setup key this long; the hotspot then stays up at most
+// kPortalMs (it draws about 100 mA), and the today key cancels it.
+constexpr uint32_t kSetupHoldMs = 3000;
+constexpr uint32_t kPortalMs = 5 * 60 * 1000;
+constexpr uint32_t kNtpTimeoutMs = 10000;
+// Daily sync (docs/connectivity.md): after the midnight refresh, join the saved
+// Wi-Fi, set the clock from NTP and download the day pages for today and the
+// next kSyncDays - 1 days. kPageUrl is a printf format taking year, month and
+// day; an unchanged page costs only an HTTP 304. Pages older than
+// kKeepPastDays are deleted so browsing back still finds the last week.
+constexpr const char *kPageUrl =
+    "https://img.framepop.site/rishu2027-8df8b8ffbbb8/pages/%04u-%02u-%02u.png";
+constexpr int kSyncDays = 7;
+constexpr int kKeepPastDays = 7;
+constexpr uint32_t kJoinTimeoutMs = 15000;
+constexpr uint32_t kSyncBudgetMs = 60000;   // Downloads; join and NTP come on top.
+constexpr uint32_t kSyncRetryMs = 3600000;  // Internal-clock mode, clock still unset.
 
 // Battery: planned as a Li-ion cell behind a charge + 3.3 V power module
 // (docs/hardware.md), measured at the cell's + through a 1 MΩ + 1 MΩ divider (100 nF across the lower resistor) on an ADC1 pin. GPIO34 has no
 // pull resistors, so an unwired pin floats and may read anything: the check
 // stays off until kBatterySense is set. Below kBatteryLowMv the firmware shows
-// the battery page once and sleeps until the today key or a restart.
+// the battery page once and sleeps until a key or a restart.
 constexpr bool kBatterySense = false;       // Set true once the divider is wired.
 constexpr uint8_t kBatteryPin = 34;
 constexpr uint32_t kBatteryDivider = 2;     // Battery voltage / pin voltage.
@@ -105,16 +130,36 @@ constexpr uint32_t kTimeSetWindowMs = 5000;
 
 // Survives deep sleep (not power loss): the page last sent to the panel.
 constexpr uint32_t kNothingShown = UINT32_MAX;
-constexpr uint32_t kShownFallback = 1;  // Not a valid YYYYMMDD.
-// Page key of the "replace the batteries" page (BATTERY_KEY in
-// scripts/pack_calendar.py; test_pack_calendar.py checks they match).
+constexpr uint32_t kShownFallback = UINT32_MAX - 1;  // Not a page key.
+// Keys of the special entries (*_KEY in scripts/pack_calendar.py;
+// test_pack_calendar.py checks they match): the Wi-Fi setup page with the
+// hotspot's name, password and QR code, the "Wi-Fi saved" page, the battery
+// page, and the hotspot's name and password as text ("name\npassword"). Key 3
+// is kept for a Wi-Fi failure page.
+constexpr uint32_t kWifiSetupKey = 1;
+constexpr uint32_t kWifiOkKey = 2;
 constexpr uint32_t kBatteryKey = 4;
+constexpr uint32_t kHotspotKey = 5;
 RTC_DATA_ATTR uint32_t gShownKey = kNothingShown;
 // Browsing with the buttons: days from today, whether the month view (page
-// key YYYYMM00) is shown, and when to return to today (local epoch seconds).
+// key YYYYMM00) is shown, when to return to today (local epoch seconds), and
+// the date the offset counts from (browsing ends when the date changes). A
+// status page (kWifiOkKey) is held the same way, then today comes back.
 RTC_DATA_ATTR int32_t gViewOffset = 0;
 RTC_DATA_ATTR bool gMonthView = false;
 RTC_DATA_ATTR int64_t gBrowseUntil = 0;
+RTC_DATA_ATTR uint32_t gBrowseDay = 0;
+RTC_DATA_ATTR uint32_t gStatusKey = 0;
+// The date of the last sync attempt (0: none since power-on, or due again).
+RTC_DATA_ATTR uint32_t gSyncedDay = 0;
+
+// A page found and verified: downloaded (cache) or from the calendar
+// partition. Declared before the prototypes the Arduino preprocessor inserts.
+struct PageSource {
+  bool cached;
+  uint32_t key;
+  PageRef ref;  // Calendar partition only.
+};
 
 const esp_partition_t *gPartition = nullptr;
 
@@ -130,7 +175,12 @@ bool findPartition() {
   return gPartition != nullptr;
 }
 
+// Day pages (YYYYMMDD) may be downloaded; month views and special pages are
+// only in the calendar partition.
+bool isDayKey(uint32_t key) { return key > 19000000 && key < kFestivalBase && key % 100; }
+
 bool pageExists(uint32_t date) {
+  if (isDayKey(date) && cacheHas(date)) return true;
   PageRef page;
   return findPartition() && !storeFind(readPartition, gPartition->size, date, page);
 }
@@ -200,21 +250,38 @@ void panelRefreshAndOff(bool refresh) {
   SPI.endTransaction();
 }
 
+const char *decodePage(const PageSource &source, ChunkSink sink) {
+  return source.cached ? cacheDecode(source.key, sink)
+                       : storeDecode(readPartition, source.ref, sink);
+}
+
+// Downloaded page first, then the calendar partition. Both are verified by a
+// full decode before the panel is touched.
+const char *findPage(uint32_t key, PageSource &source) {
+  if (isDayKey(key) && cacheHas(key)) {
+    source = {true, key, {}};
+    const char *error = cacheDecode(key, nullptr);
+    if (!error) return nullptr;
+    Serial.printf("[calendar] Downloaded page %lu: %s; dropped, using the local page\n",
+                  (unsigned long)key, error);
+    cacheRemove(key);
+  }
+  if (!findPartition()) return "no calendar partition; flash partitions.csv with the firmware";
+  source = {false, key, {}};
+  const char *error = storeFind(readPartition, gPartition->size, key, source.ref);
+  return error ? error : storeDecode(readPartition, source.ref, nullptr);
+}
+
 // Finds the page for `date` (falling back to the fallback page), verifies it,
 // then performs one full refresh and powers off the display driver.
 bool showPage(uint32_t date) {
-  if (!findPartition()) {
-    Serial.println("[calendar] No calendar partition; flash partitions.csv with the firmware");
-    return false;
-  }
-  PageRef page;
-  const char *error = storeFind(readPartition, gPartition->size, date, page);
+  PageSource source;
+  const char *error = findPage(date, source);
   if (error && date != kFallbackDate && date != kBatteryKey) {
     Serial.printf("[calendar] Page %lu: %s; trying fallback page\n", (unsigned long)date, error);
-    error = storeFind(readPartition, gPartition->size, kFallbackDate, page);
+    error = findPage(kFallbackDate, source);
     gFrame.on = false;
   }
-  if (!error) error = storeDecode(readPartition, page, nullptr);  // Verify before touching the panel.
   if (error) {
     Serial.printf("[calendar] Nothing to show: %s\n", error);
     return false;
@@ -223,13 +290,17 @@ bool showPage(uint32_t date) {
   if (!panelBegin()) return false;
 
   // Same sequence as the vendor PIC_display(), fed from flash instead of image.h.
-  Serial.printf("[calendar] Showing page %lu (%lu bytes compressed)%s\n",
-                (unsigned long)page.date, (unsigned long)page.length,
-                gFrame.on ? ", today marked" : "");
+  if (source.cached) {
+    Serial.printf("[calendar] Showing downloaded page %lu\n", (unsigned long)source.key);
+  } else {
+    Serial.printf("[calendar] Showing page %lu (%lu bytes compressed)%s\n",
+                  (unsigned long)source.ref.date, (unsigned long)source.ref.length,
+                  gFrame.on ? ", today marked" : "");
+  }
   EPD_init();
   EPD_W21_WriteCMD(0x10);
   gSent = 0;
-  error = storeDecode(readPartition, page, sendToPanel);
+  error = decodePage(source, sendToPanel);
   if (error) Serial.printf("[calendar] Page changed while drawing (%s); refresh skipped\n", error);
   panelRefreshAndOff(!error);
   return !error;
@@ -332,17 +403,29 @@ uint32_t daysFrom(const LocalTime &now, int32_t days) {
 
 uint32_t monthKey(uint32_t date) { return date / 100 * 100; }
 
-bool browsing() { return gViewOffset != 0 || gMonthView; }
+bool browsing() { return gViewOffset != 0 || gMonthView || gStatusKey; }
+
+void endBrowsing() {
+  gViewOffset = 0;
+  gMonthView = false;
+  gStatusKey = 0;
+}
 
 // The page that belongs on the panel: today's (or the day or month being
 // browsed), or the fallback page when the clock is unset.
 uint32_t wantedKey(bool clockOk, const LocalTime &now) {
   if (!clockOk) return kShownFallback;
+  // A new day ends browsing too: the offset counts from the old date, so
+  // "tomorrow" browsed at 23:59 would otherwise turn into the day after.
+  if (browsing() && dateKey(now) != gBrowseDay) {
+    Serial.println("[calendar] New day; browsing ended");
+    endBrowsing();
+  }
   if (browsing() && toEpochSeconds(now) >= gBrowseUntil) {
     Serial.println("[calendar] Browsing timed out; back to today");
-    gViewOffset = 0;
-    gMonthView = false;
+    endBrowsing();
   }
+  if (gStatusKey) return gStatusKey;
   const uint32_t date = daysFrom(now, gViewOffset);
   return gMonthView ? monthKey(date) : date;
 }
@@ -385,10 +468,11 @@ struct Button {
   bool down;  // Debounced state.
   bool raw;
   uint32_t changedAt;
+  bool held;  // held() already reported this press.
 
   // True once per debounced press.
   bool pressed() {
-    const bool now = digitalRead(pin) == LOW;
+    const bool now = digitalRead(pin) == kKeyDown;
     if (now != raw) {
       raw = now;
       changedAt = millis();
@@ -396,26 +480,38 @@ struct Button {
     }
     if (now == down || millis() - changedAt < kDebounceMs) return false;
     down = now;
+    held = false;
     return now;
   }
+
+  // True once per press, when the key has been down for `ms`.
+  bool heldFor(uint32_t ms) {
+    if (!down || held || millis() - changedAt < ms) return false;
+    held = true;
+    return true;
+  }
 };
-// Left to right on the enclosure, seen from the front; the seventh key is unused.
+// Left to right on the enclosure, seen from the front.
 Button gButtons[] = {
     {kMonthViewPin, Action::MonthView}, {kPrevFestivalPin, Action::PrevFestival},
     {kPrevDayPin, Action::PrevDay},     {kTodayPin, Action::Today},
-    {kNextDayPin, Action::NextDay},     {kNextFestivalPin, Action::NextFestival}};
+    {kNextDayPin, Action::NextDay},     {kNextFestivalPin, Action::NextFestival},
+    {kWifiSetupPin, Action::WifiSetup}};
 
 bool gForceRefresh = false;
 uint32_t gQuietUntil = 0;  // millis(); drawing waits while presses keep coming.
 
-void beginButtons() {
-  rtc_gpio_deinit(static_cast<gpio_num_t>(kWakePin));  // Back from deep-sleep wake config.
+// `wakePin`: the key that woke the chip (held on purpose), or 0.
+void beginButtons(uint8_t wakePin) {
   for (Button &b : gButtons) {
-    pinMode(b.pin, INPUT_PULLUP);
-    b.down = b.raw = digitalRead(b.pin) == LOW;  // A key already held is not a new press.
+    rtc_gpio_deinit(static_cast<gpio_num_t>(b.pin));  // Back from deep-sleep wake config.
+    pinMode(b.pin, INPUT_PULLDOWN);
+    b.down = b.raw = digitalRead(b.pin) == kKeyDown;  // A key already held is not a new press.
     b.changedAt = millis();
-    // A pin that reads low with no key pressed never reports a press: say so.
-    if (b.down) Serial.printf("[calendar] Key on GPIO%u is low at start (held, stuck or miswired)\n", b.pin);
+    // A pin that reads high with no key pressed never reports a press: say so.
+    if (b.down && b.pin != wakePin) {
+      Serial.printf("[calendar] Key on GPIO%u is down at start (held, stuck or miswired)\n", b.pin);
+    }
   }
 }
 
@@ -436,10 +532,15 @@ int32_t daysUntil(const LocalTime &now, uint32_t date) {
 }
 
 void onButton(Action action, bool clockOk, const LocalTime &now) {
+  if (action == Action::WifiSetup) {  // Acts only when held: see service().
+    Serial.printf("[calendar] Hold the setup key %lu s for Wi-Fi setup\n",
+                  (unsigned long)(kSetupHoldMs / 1000));
+    return;
+  }
+  gStatusKey = 0;  // Any other key leaves a status page.
   if (action == Action::Today) {
     Serial.println("[calendar] Today key: redrawing today");
-    gViewOffset = 0;
-    gMonthView = false;
+    endBrowsing();
     gForceRefresh = true;
     return;
   }
@@ -478,8 +579,83 @@ void onButton(Action action, bool clockOk, const LocalTime &now) {
   gViewOffset = offset;
   gMonthView = monthView;
   gBrowseUntil = toEpochSeconds(now) + kBrowseSeconds;
+  gBrowseDay = dateKey(now);
   gQuietUntil = millis() + kSettleMs;
   Serial.printf("[calendar] Viewing %lu (%+ld days)\n", (unsigned long)key, (long)offset);
+}
+
+bool todayKeyDown() { return digitalRead(kTodayPin) == kKeyDown; }
+void feedWatchdog() { esp_task_wdt_reset(); }
+
+// Shows the setup page and runs the hotspot (provision.cpp). On success the
+// clock is set from NTP and the "Wi-Fi saved" page stays up like a browsed
+// page; otherwise today's page comes back.
+void wifiSetup() {
+  char hotspot[100];
+  const char *error = findPartition()
+      ? storeText(readPartition, gPartition->size, kHotspotKey, hotspot, sizeof(hotspot))
+      : "no calendar partition";
+  char *password = error ? nullptr : strchr(hotspot, '\n');
+  if (!password) {
+    Serial.printf("[calendar] Wi-Fi setup needs the hotspot entry (%s); rerun generate_pages.py, "
+                  "pack_calendar.py and flash_data.sh\n", error ? error : "bad format");
+    return;
+  }
+  *password++ = '\0';
+  Serial.printf("[calendar] Wi-Fi setup: join hotspot %s, password %s\n", hotspot, password);
+  endBrowsing();
+  gFrame.on = false;
+  if (pageExists(kWifiSetupKey)) showPage(kWifiSetupKey);
+  else Serial.println("[calendar] No Wi-Fi setup page; the hotspot details are only in this log");
+  gShownKey = kWifiSetupKey;  // Anything else on the panel is redrawn afterwards.
+
+  const PortalResult result = runWifiPortal(hotspot, password, kPortalMs, todayKeyDown, feedWatchdog);
+  LocalTime now;
+  if (result == PortalResult::Saved) {
+    if (networkTime(now, kNtpTimeoutMs)) setClock(now);
+  }
+  wifiOff();
+  if (result != PortalResult::Saved || !readClock(now) || !pageExists(kWifiOkKey)) return;
+  showPage(kWifiOkKey);
+  gShownKey = gStatusKey = kWifiOkKey;
+  gBrowseUntil = toEpochSeconds(now) + kBrowseSeconds;
+  gBrowseDay = dateKey(now);
+  gSyncedDay = 0;  // Download the pages before going back to sleep.
+}
+
+// Once a day: join the saved Wi-Fi, set the clock from NTP (which also sets a
+// DS3231 that lost its time) and download the coming day pages, then redraw
+// if the page on the panel changed. Without a saved network it does nothing.
+void syncPages() {
+  LocalTime now;
+  bool clockOk = readClock(now);
+  if (clockOk && dateKey(now) == gSyncedDay) return;
+  if (clockOk) gSyncedDay = dateKey(now);  // One attempt a day, even a failed one.
+  if (!wifiJoinSaved(kJoinTimeoutMs, feedWatchdog)) {
+    wifiOff();
+    return;
+  }
+  LocalTime network;
+  if (networkTime(network, kNtpTimeoutMs)) setClock(network);
+  clockOk = readClock(now);
+  if (!clockOk) {
+    wifiOff();
+    return;
+  }
+  gSyncedDay = dateKey(now);
+  uint32_t dates[kSyncDays];
+  for (int i = 0; i < kSyncDays; i++) dates[i] = daysFrom(now, i);
+  cachePrune(daysFrom(now, -kKeepPastDays));
+  const uint32_t changed = downloadPages(kPageUrl, dates, kSyncDays, kSyncBudgetMs, feedWatchdog);
+  wifiOff();
+
+  const uint32_t wanted = wantedKey(true, now);
+  bool redraw = wanted != gShownKey;
+  for (int i = 0; i < kSyncDays; i++) redraw |= (changed >> i & 1) && dates[i] == wanted;
+  if (redraw) {
+    logClock(true, now);
+    updateDisplay(true, now, true);
+  }
 }
 
 // One pass of the awake loop: serial, buttons, and any refresh that is due.
@@ -495,6 +671,10 @@ bool service() {
       onButton(b.action, clockOk, now);
       active = true;
     }
+    if (b.action == Action::WifiSetup && b.heldFor(kSetupHoldMs)) {
+      wifiSetup();
+      return true;
+    }
   }
   if (static_cast<int32_t>(millis() - gQuietUntil) < 0) return active;
   if (gForceRefresh || wantedKey(clockOk, now) != gShownKey) {
@@ -506,18 +686,37 @@ bool service() {
   return active;
 }
 
-// Lets the today key wake the chip. A key held down (or stuck) would wake it
-// again immediately, so it is left out until the next sleep.
+// Lets any key wake the chip. A key held down (or stuck, or a loose wire that
+// reads high) would wake it again immediately, so it is left out until the
+// next sleep.
 void enableButtonWake() {
-  const gpio_num_t pin = static_cast<gpio_num_t>(kWakePin);
-  if (digitalRead(kWakePin) == LOW) {
-    Serial.println("[calendar] Today key held; not a wake source this time");
-    return;
+  uint64_t mask = 0;
+  for (const Button &b : gButtons) {
+    if (digitalRead(b.pin) == kKeyDown) {
+      Serial.printf("[calendar] Key on GPIO%u is down; not a wake source this time\n", b.pin);
+      continue;
+    }
+    const gpio_num_t pin = static_cast<gpio_num_t>(b.pin);
+    rtc_gpio_pulldown_en(pin);
+    rtc_gpio_pullup_dis(pin);
+    mask |= 1ULL << b.pin;
   }
-  esp_sleep_enable_ext0_wakeup(pin, 0);
-  rtc_gpio_pullup_en(pin);
-  rtc_gpio_pulldown_dis(pin);
-  esp_sleep_pd_config(ESP_PD_DOMAIN_RTC_PERIPH, ESP_PD_OPTION_ON);  // Keeps the pull-up on.
+  if (!mask) return;
+  esp_sleep_enable_ext1_wakeup(mask, ESP_EXT1_WAKEUP_ANY_HIGH);
+  // Keeps the internal pull-downs on, in case the module's own are missing.
+  esp_sleep_pd_config(ESP_PD_DOMAIN_RTC_PERIPH, ESP_PD_OPTION_ON);
+}
+
+// Index in gButtons of the key that woke the chip from deep sleep, or -1. (An
+// index, not a Button *, so the Arduino preprocessor's hoisted prototype
+// compiles.)
+int wakeButton() {
+  if (esp_sleep_get_wakeup_cause() != ESP_SLEEP_WAKEUP_EXT1) return -1;
+  const uint64_t pins = esp_sleep_get_ext1_wakeup_status();
+  for (size_t i = 0; i < sizeof(gButtons) / sizeof(gButtons[0]); i++) {
+    if (pins & (1ULL << gButtons[i].pin)) return static_cast<int>(i);
+  }
+  return -1;
 }
 
 // Battery voltage in millivolts, or 0 when the check is off or no battery is
@@ -540,10 +739,10 @@ void sleepFor(uint32_t seconds) {
   esp_deep_sleep_start();
 }
 
-// Low battery: no timer, so only the today key or a restart (a cold
-// start) wakes the chip. Does not return.
+// Low battery: no timer, so only a key or a restart (a cold start) wakes the
+// chip. Does not return.
 void sleepUntilWakeKey() {
-  Serial.println("[calendar] Battery low; sleeping until the today key or a restart");
+  Serial.println("[calendar] Battery low; sleeping until a key or a restart");
   Serial.flush();
   enableButtonWake();
   esp_deep_sleep_start();
@@ -565,8 +764,9 @@ void setup() {
   Serial.begin(115200);
   const esp_reset_reason_t reason = esp_reset_reason();
   const bool coldStart = reason != ESP_RST_DEEPSLEEP;
-  const esp_sleep_wakeup_cause_t wake = esp_sleep_get_wakeup_cause();
-  const bool buttonWake = wake == ESP_SLEEP_WAKEUP_EXT0;
+  const int wokeIndex = wakeButton();
+  const bool buttonWake = wokeIndex >= 0;
+  const Button *const woke = buttonWake ? &gButtons[wokeIndex] : nullptr;
   if (coldStart) delay(1000);  // Give a USB serial monitor time to attach.
   Serial.println();
   Serial.printf("[calendar] Boot, reset reason %d\n", static_cast<int>(reason));
@@ -582,7 +782,7 @@ void setup() {
                        reason == ESP_RST_WDT || reason == ESP_RST_PANIC ||
                        reason == ESP_RST_BROWNOUT;
 
-  beginButtons();
+  beginButtons(buttonWake ? woke->pin : 0);
   rtcBegin(kRtcSdaPin, kRtcSclPin);
   LocalTime now;
   if (rtcRead(now) == RtcStatus::NotFound) {
@@ -615,16 +815,17 @@ void setup() {
     if (gShownKey == wantedKey(clockOk, now)) Serial.println("[calendar] Page already current");
     updateDisplay(clockOk, now);
   }
-  // The today key woke the chip: the panel normally shows today already, so it
-  // only starts a session; if a browsed page is still up, it goes back to today.
+  // A key woke the chip and now acts as if pressed. The panel normally shows
+  // today already, so the today key redraws only when a browsed page is up.
   if (buttonWake) {
-    if (browsing()) onButton(Action::Today, clockOk, now);
-    else Serial.println("[calendar] Today key woke the chip: buttons active");
+    Serial.printf("[calendar] Key on GPIO%u woke the chip\n", woke->pin);
+    if (woke->action != Action::Today) onButton(woke->action, clockOk, now);
+    else if (browsing()) onButton(Action::Today, clockOk, now);
   }
 
   if (gClock == ClockSource::Internal) return;  // loop() takes over.
 
-  // Stay awake while the buttons are in use after the today key or power-on.
+  // Stay awake while the buttons are in use after a key wake or power-on.
   if (!faulted && (coldStart || buttonWake)) {
     uint32_t lastActive = millis();
     while (millis() - lastActive < kSessionIdleMs) {
@@ -632,6 +833,7 @@ void setup() {
       delay(20);
     }
   }
+  if (!faulted) syncPages();
   // Re-read so time spent refreshing is accounted for.
   if (!readClock(now)) sleepFor(kRetrySeconds);
   sleepFor(sleepSeconds(now));
@@ -640,5 +842,12 @@ void setup() {
 // Only reached in internal-clock mode; DS3231 mode always ends setup() in deep sleep.
 void loop() {
   service();
+  // Daily sync; while the clock is unset, retried at most once an hour.
+  static uint32_t lastTry = 0;
+  LocalTime now;
+  if (readClock(now) ? dateKey(now) != gSyncedDay : !lastTry || millis() - lastTry > kSyncRetryMs) {
+    lastTry = millis() | 1;
+    syncPages();
+  }
   delay(20);
 }

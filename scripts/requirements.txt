@@ -1,2 +1,3 @@
 Pillow>=9.1
 pyserial>=3.5
+qrcode>=7.0  # optional: QR code on the Wi-Fi setup page

@@ -31,7 +31,7 @@ class Blob(unittest.TestCase):
         self.assertEqual(pc.read_blob(blob), pages)
         magic, version, count, width, height, total = pc.HEADER.unpack_from(blob)
         self.assertEqual((magic, version, count, width, height, total),
-                         (b"ECAL", 2, 3, 800, 480, len(blob)))
+                         (b"ECAL", 3, 3, 800, 480, len(blob)))
         dates = [pc.ENTRY.unpack_from(blob, 16 + 16 * i)[0] for i in range(count)]
         self.assertEqual(dates, [0, 20261109, 20261110])
 
@@ -43,6 +43,17 @@ class Blob(unittest.TestCase):
         entries = [pc.ENTRY.unpack_from(blob, 16 + 16 * i) for i in range(4)]
         self.assertEqual(entries[2:], [(pc.FESTIVAL_BASE + 20261225, 0, 0, 0),
                                        (pc.FESTIVAL_BASE + 20270101, 0, 0, 0)])
+
+    def test_text_entries(self):
+        pages = {pc.WIFI_SETUP_KEY: solid(0xFF), 20261225: solid(0x00)}
+        blob = pc.build_blob(pages, [20261225], {pc.HOTSPOT_KEY: b"Calendar-AB12\nabcdefgh"})
+        self.assertEqual(pc.read_blob(blob), pages)
+        self.assertEqual(pc.blob_text(blob, pc.HOTSPOT_KEY), b"Calendar-AB12\nabcdefgh")
+        self.assertIsNone(pc.blob_text(blob, 3))
+        self.assertEqual([pc.ENTRY.unpack_from(blob, 16 + 16 * i)[0] for i in range(4)],
+                         [pc.WIFI_SETUP_KEY, pc.HOTSPOT_KEY, 20261225, pc.FESTIVAL_BASE + 20261225])
+        with self.assertRaises(ValueError):
+            pc.build_blob(pages, (), {pc.BATTERY_KEY: b"not a text key"})
 
     def test_format_constants_match_firmware(self):
         store = (pc.ROOT / "firmware/epaper_calendar/calendar_store.cpp").read_text()
@@ -57,7 +68,7 @@ class Blob(unittest.TestCase):
             pc.read_blob(bytes(blob))
 
     def test_partition_size_matches_csv(self):
-        self.assertEqual(pc.partition_size(), 0x2B0000)
+        self.assertEqual(pc.partition_size(), 0x230000)
 
 
 class MonthView(unittest.TestCase):
@@ -69,14 +80,31 @@ class MonthView(unittest.TestCase):
                                  "top": gp.MONTH_GRID_TOP, "bottom": gp.MONTH_GRID_BOTTOM})
 
 
-class BatteryPage(unittest.TestCase):
-    def test_firmware_key_matches_packer(self):
-        sketch = (pc.ROOT / "firmware/epaper_calendar/epaper_calendar.ino").read_text()
-        found = re.findall(r"constexpr uint32_t kBatteryKey = (\d+);", sketch)
-        self.assertEqual(found, [str(pc.BATTERY_KEY)])
+class SpecialKeys(unittest.TestCase):
+    KEYS = {"WifiSetup": pc.WIFI_SETUP_KEY, "WifiOk": pc.WIFI_OK_KEY, "Battery": pc.BATTERY_KEY,
+            "Hotspot": pc.HOTSPOT_KEY}
 
-    def test_key_is_not_a_date_or_month(self):
-        self.assertTrue(0 < pc.BATTERY_KEY < 100)
+    def test_firmware_keys_match_packer(self):
+        sketch = (pc.ROOT / "firmware/epaper_calendar/epaper_calendar.ino").read_text()
+        found = {name: int(value) for name, value in
+                 re.findall(r"constexpr uint32_t k(\w+)Key = (\d+);", sketch)}
+        self.assertEqual(found, self.KEYS)
+
+    def test_keys_are_not_dates_or_months(self):
+        keys = list(self.KEYS.values())
+        self.assertEqual(len(set(keys)), len(keys))
+        self.assertTrue(all(0 < key < 100 for key in keys))
+
+    def test_hotspot_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            d = Path(tmp)
+            self.assertIsNone(pc.read_hotspot(d))
+            name, password = gp.hotspot(d)
+            self.assertEqual(gp.hotspot(d), (name, password))  # Made once, then kept.
+            self.assertEqual(pc.read_hotspot(d), f"{name}\n{password}".encode())
+            (d / pc.HOTSPOT_FILE).write_text("Calendar-1\nshort\n")
+            with self.assertRaises(ValueError):
+                pc.read_hotspot(d)
 
 
 class EndToEnd(unittest.TestCase):
@@ -91,13 +119,20 @@ class EndToEnd(unittest.TestCase):
             pc.main([str(pages_dir), "-o", str(out)])
             pages = pc.read_blob(out.read_bytes())
             self.assertEqual(pc.blob_festivals(out.read_bytes()), [20280101])
+            name, password = gp.hotspot(pages_dir)
+            self.assertEqual(pc.blob_text(out.read_bytes(), pc.HOTSPOT_KEY),
+                             f"{name}\n{password}".encode())
             del pages[20280101], pages[20280100]
-            self.assertEqual(sorted(pages), [0, pc.BATTERY_KEY, 20270500, 20270530, 20270531,
+            self.assertEqual(sorted(pages), [0, pc.WIFI_SETUP_KEY, pc.WIFI_OK_KEY, pc.BATTERY_KEY,
+                                             20270500, 20270530, 20270531,
                                              20270600, 20270601, 20280200, 20280229])
             entries = [pc.ENTRY.unpack_from(out.read_bytes(), 16 + 16 * i) for i in range(len(pages))]
             sizes = {key: length for key, _, length, _ in entries}
-            # 365 day pages plus 13 month views must fit; keep each well under the average budget.
-            self.assertLess(max(sizes.values()), pc.partition_size() // (366 + 13))
+            # 366 day pages plus 13 month views of this average size must fit, with
+            # room to spare (the cache partition took part of the space). The few
+            # special pages (the setup page with its QR code is the largest) are left out.
+            dated = [length for key, length in sizes.items() if key >= 10000]
+            self.assertLess(sum(dated) / len(dated) * (366 + 13), pc.partition_size() * 0.9)
 
     def test_festival_pages_stay_in_palette_and_budget(self):
         import calendar_info as info
@@ -123,7 +158,8 @@ class EndToEnd(unittest.TestCase):
             Image.new("RGB", (800, 480), "white").save(d / "2026-11.png")
             Image.new("RGB", (800, 480), "white").save(d / "2026-13.png")
             Image.new("RGB", (800, 480), "white").save(d / "battery.png")
-            self.assertEqual(sorted(pc.collect(d)), [pc.BATTERY_KEY, 20261100, 20261109])
+            Image.new("RGB", (800, 480), "white").save(d / "wifi-ok.png")
+            self.assertEqual(sorted(pc.collect(d)), [pc.WIFI_OK_KEY, pc.BATTERY_KEY, 20261100, 20261109])
             Image.new("RGB", (800, 480), "white").save(d / "2026-11-09.jpg")
             with self.assertRaises(ValueError):
                 pc.collect(d)

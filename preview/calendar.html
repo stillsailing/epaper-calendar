@@ -232,8 +232,8 @@ const KEYS = [                   // Left to right on the enclosure; the last key
   { action: "prevDay", label: "上一天", gpio: 32, kbd: "←" },
   { action: "today", label: "今天", gpio: 33, kbd: "T" },
   { action: "nextDay", label: "下一天", gpio: 4, kbd: "→" },
-  { action: "nextFestival", label: "下个节日", gpio: 5, kbd: "↓" },
-  { action: "spare", label: "预留", gpio: 19, kbd: "—" },
+  { action: "nextFestival", label: "下个节日", gpio: 2, kbd: "↓" },
+  { action: "wifiSetup", label: "配网", gpio: 15, kbd: "—" },
 ];
 const KEYMAP = { m: "monthView", ArrowUp: "prevFestival", ArrowLeft: "prevDay", t: "today",
   ArrowRight: "nextDay", ArrowDown: "nextFestival" };
@@ -278,7 +278,7 @@ function festivals() {
 const fromKey = (k) => utc(Math.floor(k / 10000), Math.floor(k / 100) % 100, k % 100);
 
 const state = {
-  today: null, clockOk: true, offset: 0, monthView: false, browseUntil: 0,
+  today: null, clockOk: true, offset: 0, monthView: false, browseUntil: 0, browseDay: 0,
   shown: null, quietUntil: 0, force: false, busy: false, batteryLow: false,
 };
 
@@ -314,6 +314,11 @@ const browsing = () => state.offset !== 0 || state.monthView;
 const viewDate = () => new Date(state.today.getTime() + state.offset * DAY);
 function wantedKey() {
   if (!state.clockOk) return 0;
+  if (browsing() && dayKey(state.today) !== state.browseDay) {
+    log("New day; browsing ended");
+    state.offset = 0;
+    state.monthView = false;
+  }
   if (browsing() && Date.now() >= state.browseUntil) {
     log("Browsing timed out; back to today");
     state.offset = 0;
@@ -327,7 +332,7 @@ function monthStep(months) {
 }
 
 async function onButton(action) {
-  if (action === "spare") { log("Unused key (not read by the firmware)"); return; }
+  if (action === "wifiSetup") { log("Hold the setup key 3 s for Wi-Fi setup (device only, not simulated)"); return; }
   if (action === "today") {
     log("Today key: redrawing today");
     state.offset = 0; state.monthView = false; state.force = true;
@@ -355,6 +360,7 @@ async function onButton(action) {
   state.offset = offset;
   state.monthView = monthView;
   state.browseUntil = Date.now() + BROWSE_MS;
+  state.browseDay = dayKey(state.today);
   state.quietUntil = Date.now() + SETTLE_MS;
   log(`Viewing ${key} (${offset >= 0 ? "+" : ""}${offset} days)`);
 }
@@ -467,8 +473,8 @@ async function press(action) {
   b.classList.add("pressed");
   setTimeout(() => b.classList.remove("pressed"), 120);
   if (state.busy) return;  // The firmware does not poll keys during a refresh.
-  if (state.batteryLow) {  // Asleep: only the today key wakes it, and it sleeps again.
-    if (action === "today") log("Battery low; sleeping until the today key or a restart");
+  if (state.batteryLow) {  // Asleep: any key wakes it, and it sleeps again.
+    log("Battery low; sleeping until a key or a restart");
     return;
   }
   await onButton(action);

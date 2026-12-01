@@ -1,14 +1,19 @@
 #!/usr/bin/env python3
-"""Render one 800 x 480 calendar page per day, a month view per month, fallback.png and battery.png.
+"""Render one 800 x 480 calendar page per day, a month view per month, and the special pages.
 
 Output feeds pack_calendar.py. Pages use only the panel's six pure colors and
 text is drawn without anti-aliasing, so quantization keeps every pixel exact.
 Lunar dates, solar terms and festivals come from calendar_info.py.
+The special pages are fallback.png, battery.png and the Wi-Fi setup pages; the
+setup hotspot's name and password are made once and kept in wifi-hotspot.txt.
+The setup page carries a QR code for joining the hotspot when the optional
+qrcode package is installed.
 """
 
 import argparse
 import math
 import random
+import secrets
 import sys
 from datetime import date, timedelta
 from pathlib import Path
@@ -17,6 +22,11 @@ try:
     from PIL import Image, ImageDraw, ImageFont
 except ImportError:
     sys.exit("Pillow is required: python3 -m pip install --user -r scripts/requirements.txt")
+
+try:
+    import qrcode
+except ImportError:
+    qrcode = None
 
 import calendar_info as info
 
@@ -343,12 +353,18 @@ def rotated_text(image, center, text, face, size, fill, angle):
 
 
 def new_year_page(today):
-    """元旦: the new year in large Bodoni numerals, cropped by the bottom edge, and a red sun."""
+    """元旦: the new year in large Bodoni numerals across the lower half, and a red sun."""
     image, draw = canvas()
     year = str(today.day.year)
-    draw.text((MARGIN - 6, 545), year[:3], font=font("bodoni", 380), fill=BLACK, anchor="ls")
-    x = MARGIN - 6 + draw.textlength(year[:3], font=font("bodoni", 380))
-    draw.text((x, 545), year[3:], font=font("bodoni", 380), fill=RED, anchor="ls")
+    # As large as fits between the margins; the whole year stays on the page.
+    size = 380
+    while draw.textlength(year, font=font("bodoni", size)) > WIDTH - 2 * MARGIN:
+        size -= 4
+    numerals = font("bodoni", size)
+    baseline = HEIGHT - 28
+    draw.text((MARGIN, baseline), year[:3], font=numerals, fill=BLACK, anchor="ls")
+    x = MARGIN + draw.textlength(year[:3], font=numerals)
+    draw.text((x, baseline), year[3:], font=numerals, fill=RED, anchor="ls")
     dot(draw, 676, 120, 64, RED)
     draw.text((MARGIN, 108), "元旦", font=font("song_black", 64), fill=BLACK, anchor="ls")
     tracked(draw, (MARGIN + 2, 140), "NEW YEAR'S DAY", "avenir_demi", 16, BLACK, 4)
@@ -641,6 +657,98 @@ def render_battery():
     return image
 
 
+HOTSPOT_FILE = "wifi-hotspot.txt"  # HOTSPOT_FILE in pack_calendar.py
+# No 0/O, 1/l/i: the password may have to be typed from the panel.
+PASSWORD_CHARS = "abcdefghjkmnpqrstuvwxyz23456789"
+
+
+def hotspot(directory):
+    """(name, password) of the setup hotspot, made on first use and then kept, so pages and
+    data generated later still match a device that was flashed earlier."""
+    path = directory / HOTSPOT_FILE
+    if not path.exists():
+        name = f"Calendar-{secrets.token_hex(2).upper()}"
+        password = "".join(secrets.choice(PASSWORD_CHARS) for _ in range(8))
+        path.write_text(f"{name}\n{password}\n", encoding="utf-8")
+    name, password = path.read_text(encoding="utf-8").split()
+    return name, password
+
+
+def wifi_qr(draw, box, name, password):
+    """QR code a phone camera reads as "join this Wi-Fi", fitted into box; False without qrcode."""
+    if qrcode is None:
+        return False
+    escape = lambda text: "".join("\\" + c if c in '\\;,:"' else c for c in text)
+    code = qrcode.QRCode(border=0, error_correction=qrcode.constants.ERROR_CORRECT_M)
+    code.add_data(f"WIFI:S:{escape(name)};T:WPA;P:{escape(password)};;")
+    matrix = code.get_matrix()
+    left, top, right, bottom = box
+    cell = min(right - left, bottom - top) // len(matrix)
+    x0 = left + (right - left - cell * len(matrix)) // 2
+    y0 = top + (bottom - top - cell * len(matrix)) // 2
+    for row, line in enumerate(matrix):
+        for col, dark in enumerate(line):
+            if dark:
+                draw.rectangle((x0 + col * cell, y0 + row * cell,
+                                x0 + (col + 1) * cell - 1, y0 + (row + 1) * cell - 1), fill=BLACK)
+    return True
+
+
+def special_frame(title):
+    """Header, footer rule and the red vertical title block shared by the special pages."""
+    image, draw = canvas()
+    draw.text((40, 44), "电子日历", font=font("song_black", 30), fill=BLACK, anchor="ls")
+    draw.rectangle((40, 60, 760, 63), fill=BLACK)
+    draw.rectangle((40, 67, 760, 67), fill=BLACK)
+    draw.rectangle((70, 120, 160, 120 + 34 + 4 * 50), fill=RED)
+    vertical(draw, 115, 137, title, "song_black", 46, WHITE)
+    draw.rectangle((40, 444, 760, 445), fill=BLACK)
+    return image, draw
+
+
+def render_wifi_setup(name, password):
+    """Shown while the setup hotspot is up (hold the rightmost key 3 s)."""
+    image, draw = special_frame("连接网络")
+    # The QR code sits right of the title and the hotspot details, above the steps.
+    has_qr = wifi_qr(draw, (584, 92, 760, 268), name, password)
+    if has_qr:
+        draw.text((672, 298), "相机扫码连接热点", font=font("hei", 18), fill=BLACK, anchor="ms")
+
+    draw.text((200, 152), "用手机连接日历的热点", font=font("song_black", 34), fill=BLACK, anchor="ls")
+    for y, label, value in ((216, "热点", name), (272, "密码", password)):
+        draw.text((200, y), label, font=font("hei_bold", 24), fill=BLACK, anchor="ls")
+        left, top, right, bottom = draw.textbbox((262, y), value, font=font("din", 38), anchor="ls")
+        draw.rounded_rectangle((left - 12, top - 8, right + 12, bottom + 6), radius=8, fill=YELLOW)
+        draw.text((262, y), value, font=font("din", 38), fill=BLACK, anchor="ls")
+    steps = ("1. 扫右边的二维码，或在 Wi-Fi 设置里手动连接" if has_qr
+             else "1. 在手机的 Wi-Fi 设置里连接上面的热点",
+             "2. 配网网页会自动弹出；没弹出就打开 192.168.4.1",
+             "3. 选择家里的 Wi-Fi（2.4 GHz），填写密码")
+    for i, line in enumerate(steps):
+        draw.text((200, 336 + i * 34), line, font=font("hei", 21), fill=BLACK, anchor="ls")
+
+    draw.text((760, 468), "5 分钟内有效 · 按“今天”键取消", font=font("hei", 18), fill=RED, anchor="rs")
+    return image
+
+
+def render_wifi_ok():
+    """Shown for two minutes after a network was saved."""
+    image, draw = special_frame("配网成功")
+    # A Wi-Fi fan.
+    for i, r in enumerate((66, 46, 26)):
+        draw.arc((270 - r, 168 - r, 270 + r, 168 + r), 225, 315, fill=BLACK if i else BLUE, width=10)
+    draw.ellipse((262, 160, 278, 176), fill=BLACK)
+    draw.text((210, 246), "Wi-Fi 已保存", font=font("song_black", 52), fill=BLACK, anchor="ls")
+    draw.text((210, 292), "测试连接成功，以后会用它联网", font=font("hei_bold", 26), fill=RED, anchor="ls")
+    draw.text((210, 350), "两分钟后回到今天的页面，也可以按“今天”键。", font=font("hei", 22),
+              fill=BLACK, anchor="ls")
+    draw.text((210, 384), "以后要换 Wi-Fi：长按最右边的键 3 秒。", font=font("hei", 22),
+              fill=BLACK, anchor="ls")
+    draw.text((760, 468), "Wi-Fi 信息存在日历里，不会上传", font=font("hei", 18), fill=BLACK,
+              anchor="rs")
+    return image
+
+
 def render_range(start, days, style, festivals=True):
     """Yield (date, image, festival name or None) for each day, sharing calendar lookups.
     Major festivals get their own page unless `festivals` is false."""
@@ -697,6 +805,11 @@ def main(argv=None):
     args.output.mkdir(parents=True, exist_ok=True)
     render_fallback().save(args.output / "fallback.png")
     render_battery().save(args.output / "battery.png")
+    render_wifi_setup(*hotspot(args.output)).save(args.output / "wifi-setup.png")
+    render_wifi_ok().save(args.output / "wifi-ok.png")
+    if qrcode is None:
+        print("note: no QR code on wifi-setup.png; install it with "
+              "python3 -m pip install --user qrcode", file=sys.stderr)
     months, found = set(), []
     for day, image, festival in render_range(args.start, args.days, args.style, args.festivals):
         image.save(args.output / f"{day.isoformat()}.png")
@@ -708,7 +821,7 @@ def main(argv=None):
         render_month(year, month).save(args.output / f"{year}-{month:02d}.png")
     last = args.start + timedelta(days=args.days - 1)
     print(f"wrote {args.days} {args.style} pages ({args.start} .. {last}), {len(months)} month "
-          f"views, fallback.png, battery.png and {len(found)} festival days to {args.output}")
+          f"views, the special pages and {len(found)} festival days to {args.output}")
 
 
 if __name__ == "__main__":
