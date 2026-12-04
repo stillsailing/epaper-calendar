@@ -76,13 +76,17 @@ constexpr uint32_t kNtpTimeoutMs = 10000;
 // Wi-Fi, set the clock from NTP and download the day pages for today and the
 // next kSyncDays - 1 days. kPageUrl is a printf format taking year, month and
 // day; an unchanged page costs only an HTTP 304. Pages older than
-// kKeepPastDays are deleted so browsing back still finds the last week.
+// kKeepPastDays are deleted. The server's pages average 66 KB (up to 110 KB),
+// so the 896 KB cache holds about a week: 8 pages are at most 612 KB, plus
+// one being downloaded.
 constexpr const char *kPageUrl =
     "https://img.framepop.site/rishu2027-8df8b8ffbbb8/pages/%04u-%02u-%02u.png";
-constexpr int kSyncDays = 7;
-constexpr int kKeepPastDays = 7;
+constexpr int kSyncDays = 7;  // At most 32 (downloadPages' bit mask).
+constexpr int kKeepPastDays = 1;
 constexpr uint32_t kJoinTimeoutMs = 15000;
-constexpr uint32_t kSyncBudgetMs = 60000;   // Downloads; join and NTP come on top.
+// Downloads; join and NTP come on top. A page of the server's runs at about
+// 4-7 KB/s (10-20 s each, 2026-12-04), so 120 s fills an empty cache.
+constexpr uint32_t kSyncBudgetMs = 120000;
 constexpr uint32_t kSyncRetryMs = 3600000;  // Internal-clock mode, clock still unset.
 
 // Battery: planned as a Li-ion cell behind a charge + 3.3 V power module

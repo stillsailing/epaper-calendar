@@ -1,3 +1,8 @@
+# 厂商资料
+
+- `panel-spec.png`：屏幕 GDEP073E01 的厂商参数表截图（用户提供，2026-12-03），要点记在 `docs/hardware.md`。
+- 其余图片是用户拍的实物或卖家商品图：`esp32.png` 开发板，`ds3231.jpg` 时钟模块，`buttons-*.png` 按键模块，`charge.png` 电源模块商品图，`battery.png` 电源模块和锂电池实物，`settled.png` 第一次刷出日历页时屏幕、DESPI-C73 和开发板的整体照片（能看到排线从屏幕下边中间出来）。
+
 # 厂商源码来源
 
 原始文件由用户提供：`ESP32-GDEP073E01.zip`。

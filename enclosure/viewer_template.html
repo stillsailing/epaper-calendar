@@ -214,7 +214,7 @@ const PARTS = [
   { key: "keypad", name: "按键模块", color: 0xc2392f, note: "占位", layer: 0 },
   { key: "panel", name: "屏幕", color: 0xf3f2ec, note: "占位", layer: 1 },
   { key: "plate", name: "托板", color: 0xe0b43a, note: "打印 1 件", layer: 2 },
-  { key: "boards", name: "电路板", color: 0xc2392f, note: "占位", layer: 2 },
+  { key: "boards", name: "电路板", color: 0xc2392f, note: "示意，装配时定位", layer: 2 },
   { key: "lid", name: "后盖", color: 0x2f62b4, note: "打印 1 件", layer: 3, opacity: 0.45 },
   { key: "battery", name: "锂电池", color: 0xc2392f, note: "占位", layer: 3 },
   { key: "power", name: "电源模块", color: 0xc2392f, note: "占位", layer: 3 },
@@ -241,14 +241,10 @@ document.getElementById("stack").innerHTML = [
 ].map(([name, t]) => `<tr><td>${name}</td><td class="num">${mm(t)} mm</td></tr>`).join("") +
   `<tr><td><b>合计</b></td><td class="num"><b>${mm(P.outer[2])} mm</b></td></tr>`;
 
-const b1 = P.esp32_board, b2 = P.adapter_board;
 document.getElementById("todo").innerHTML = [
-  ["显示区（假定居中）", `${mm(P.active[0])} × ${mm(P.active[1])}`],
-  ["排线出口宽度", `${mm(P.fpc_w)}`],
-  ["ESP32-L 板", `${mm(b1[0])} × ${mm(b1[1])}`],
-  ["DESPI-C73 转接板", `${mm(b2[0])} × ${mm(b2[1])}`],
+  ["显示区位置（大小来自参数表，位置假定居中）", `${mm(P.active[0])} × ${mm(P.active[1])}`],
   ["按键模块", `${mm(P.keypad[0])} × ${mm(P.keypad[1])}`],
-  ["锂电池", `${mm(P.battery[0])} × ${mm(P.battery[1])} × ${mm(P.battery[2])}`],
+  ["最厚的一摞（定内部深度）", `${mm(P.stack[4])}`],
   ["电源模块（含排针高度）", `${mm(P.power[0])} × ${mm(P.power[1])} × ${mm(P.power[2])}`],
 ].map(([name, v]) => `<li><span>${name}</span><span class="num">${v} mm</span></li>`).join("");
 

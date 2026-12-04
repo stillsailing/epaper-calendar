@@ -182,8 +182,12 @@ uint32_t downloadPages(const char *urlFormat, const uint32_t *dates, size_t coun
         File staged = cacheStage();
         const int written = staged ? http.writeToStream(&staged) : -1;
         staged.close();
-        if (written != size) error = "download incomplete or cache full";
-        else error = cacheCommit(date, http.header("ETag"), replaced);
+        if (written != size) {
+          error = "download incomplete or cache full";
+          cacheUnstage();
+        } else {
+          error = cacheCommit(date, http.header("ETag"), replaced);
+        }
       }
       if (error) {
         Serial.printf("[sync] %lu: %s\n", static_cast<unsigned long>(date), error);

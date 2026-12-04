@@ -10,8 +10,10 @@
 // Stack, front to back: frame face | panel | foam tape | plate (boards on its
 // back) | free space | lid. The lid is screwed to the frame's corner bosses
 // and presses the plate's pillars, which clamp the panel through the foam.
-// The Li-ion cell and its charge + 3.3 V power module are taped inside the
-// lid; the module's USB-C faces a notch in the +X side wall for charging.
+// The plate is a flat sheet: boards are fixed wherever they fit, on standoffs
+// screwed through holes drilled at assembly. The Li-ion cell and its charge +
+// 3.3 V power module are taped inside the lid; the module's USB-C faces a slot
+// in the +X side wall for charging, the ESP32-L's USB-C a slot in the -X wall.
 
 part = "assembly"; // [assembly, exploded, frame, plate, lid, foot, panel, boards, keypad, battery, power]
 // true: export each part at its assembly position (used by build_viewer.py).
@@ -22,16 +24,17 @@ panel_w = 170.2;
 panel_h = 111.2;
 panel_t = 0.91;
 
-/* [Panel: active area, not measured] */
-active_w = 160.0;
-active_h = 96.0;
+/* [Panel: active area size from the datasheet (vendor/panel-spec.png), offset not measured] */
+active_w = 160.0;  // 800 x 0.2 mm
+active_h = 96.0;   // 480 x 0.2 mm
 // Active-area offset from the panel's left edge and from its bottom (FPC) edge.
+// The datasheet gives no offset; centered is a guess (borders 5.1 and 7.6 mm).
 active_x = (panel_w - active_w) / 2;
 active_y = (panel_h - active_h) / 2;
 
-/* [Flex cable, not measured] */
-// The FPC is assumed to leave the panel's bottom edge.
-fpc_w = 40;      // width of the gap left for it
+/* [Flex cable: bottom edge, 30 mm gap (user, 2026-12-03)] */
+// The FPC leaves the panel's bottom edge, in the middle (vendor/settled.png).
+fpc_w = 30;      // width of the gap left for it
 fpc_x = 0;       // gap centre, relative to the panel centre
 fpc_reach = 15;  // how far the plate opening extends behind the panel
 
@@ -44,7 +47,7 @@ clear = 0.3;          // panel pocket clearance per side
 window_margin = 0.8;  // window extends past the active area per side
 lip_t = 1.2;          // ridge that locates the panel
 foam_t = 1.0;         // foam tape between panel and plate
-plate_t = 2.0;
+plate_t = 3.0;        // thick enough for M2.5 self-tapping screws or drilled standoffs
 electronics_h = 22;   // free depth behind the plate: boards, Dupont wires, battery
 lid_t = 2.4;
 fit = 0.3;            // gap between printed parts
@@ -57,12 +60,21 @@ screw_d = 3.4;
 screw_head_d = 6.4;
 screw_head_t = 1.2;
 
-/* [Boards on the plate, not measured] */
-// [length, width, PCB thickness, lift under the PCB, x, y, rotation].
-// Boards slide in between grooved rails from the -X end (keep the USB port
-// there); the +X end has a stop.
-esp32_board = [57, 26, 1.6, 3, 45, 15, 0];
-adapter_board = [45, 30, 1.6, 3, -35, -10, 0];
+/* [Boards on the plate: rough sizes from photos, placed freely] */
+// Nothing on the plate holds the boards: at assembly, hold each board where it
+// fits, drill through its mounting holes into the plate (PLA drills cleanly) and
+// fix it on M2.5 standoffs, or with foam tape. These stand-ins only check that
+// one sensible layout clears the walls, the pillars, the cell and the module.
+// [length (X), width (Y), PCB thickness, standoff height, x, y, rotation 0].
+// The DESPI-C73 takes the panel's short FPC, so it sits near the bottom edge.
+// Plugged into the ESP32-L the pair is about 100 mm long and would leave the
+// ESP32's USB-C against the button module, so they are joined by an 8-wire lead
+// instead and the ESP32-L sits at the -X wall with its USB-C facing it.
+esp32_board = [66, 52, 1.6, 5, -60, 15, 0];   // ESP32-L, from vendor/esp32.png; USB-C on its -X edge
+adapter_board = [32, 42, 1.6, 5, 0, -24, 0];  // DESPI-C73, from vendor/settled.png; FPC socket on its -Y edge
+ds3231_board = [38, 22, 1.6, 5, 50, 22, 0];   // DS3231 module, the common ZS-042 size
+esp32_usb_h = 3.2;                            // ESP32-L's USB-C receptacle height above its PCB
+prog_slot_len = 30;                           // -X wall slot for the programming plug, along Y
 
 /* [Buttons on the top edge, not measured] */
 // The button module's PCB stands parallel to the top wall with its switches
@@ -94,12 +106,11 @@ power_module = [45, 30, 13];   // PCB length (X), width (Y), height incl. header
 power_xy = [72, -40];          // centre; the USB-C sits on its +X edge
 power_pcb_t = 1.6;
 usb_c = [9, 3.2];              // receptacle width (Y), height (Z)
-usb_plug = [12.5, 7];          // charging plug body, width by height: the notch fits it
+usb_plug = [12.5, 7];          // USB-C plug body, width by height: both slots fit it
+charge_slot_len = 24;          // +X wall slot for the charging plug, along Y (room to place the module)
 tape_t = 1;                    // double-sided tape under the cell and the module
 
 /* [Lid] */
-cable_x = 0;          // USB cable notch along the bottom edge
-cable_w = 8;
 keyhole_dx = 50;      // wall-hanging keyholes, distance from the centre
 
 /* [Stand] */
@@ -124,9 +135,12 @@ window_w = active_w + 2 * window_margin;
 window_h = active_h + 2 * window_margin;
 window_c = [-panel_w / 2 + active_x + active_w / 2, -panel_h / 2 + active_y + active_h / 2];
 boss_xy = [inner_w / 2 - boss_d / 2, inner_h / 2 - boss_d / 2];
-// Charging notch: centred on the module's USB-C, open toward the lid.
+// Charging slot: centred on the module's USB-C, open toward the lid.
 usb_z = z_lid - tape_t - power_pcb_t - usb_c[1] / 2;  // receptacle centre, frame Z
-usb_notch = [usb_plug[0] + 2 * fit, z_lid - (usb_z - usb_plug[1] / 2 - fit)];  // Y, Z
+usb_notch = [max(charge_slot_len, usb_plug[0] + 2 * fit), z_lid - (usb_z - usb_plug[1] / 2 - fit)];  // Y, Z
+// Programming slot: a closed slot in the -X wall level with the ESP32-L's USB-C.
+prog_z = z_plate + plate_t + esp32_board[3] + esp32_board[2] + esp32_usb_h / 2;
+prog_slot = [max(prog_slot_len, usb_plug[0] + 2 * fit), usb_plug[1] + 2];  // Y, Z
 // Posts under the plate (and pillars above it), along the top and bottom
 // edges between the panel ridge and the wall, clear of the FPC gap and the
 // button module.
@@ -156,6 +170,7 @@ echo(viewer = [
   ["fpc_w", fpc_w],
   ["esp32_board", esp32_board],
   ["adapter_board", adapter_board],
+  ["ds3231_board", ds3231_board],
   ["foot", [foot_w, foot_d, foot_base, foot_slot, foot_pivot[0], foot_pivot[1], tilt]],
   ["keypad", [keypad_w, keypad_h, len(key_offsets)]],
   ["battery", battery],
@@ -168,29 +183,43 @@ assert(post_xy[0] - post_d / 2 > fpc_x + fpc_w / 2, "posts collide with the FPC 
 assert(switch_h > key_wall + key_proud + 1, "switch too short to reach through the wall");
 assert(keypad_z0 > face_t, "button module taller than the frame depth");
 assert(abs(keypad_x) + keypad_span + fit < post_xy[0] - post_d / 2, "button guides collide with the plate posts");
-// Cell and module: inside the walls, clear of the pillars, the bosses, the
-// boards (their parts stand taller than the space left) and each other; the
-// module's USB-C edge against the +X wall, its notch clear of the bosses.
+// Boards, cell and module: inside the walls, clear of the pillars and the
+// bosses; the cell and the module clear of the boards (their parts stand taller
+// than the space left) and of each other; the module's USB-C edge against the
+// +X wall and the ESP32-L's against the -X wall, both slots clear of the bosses.
 function board_box(b) = let(e = b[6] % 180 == 0 ? [b[0], b[1]] : [b[1], b[0]])
   [b[4] - e[0] / 2, b[5] - e[1] / 2, b[4] + e[0] / 2, b[5] + e[1] / 2];
 function overlaps(a, b) = a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3];
 function box(size, xy) = [xy[0] - size[0] / 2, xy[1] - size[1] / 2, xy[0] + size[0] / 2, xy[1] + size[1] / 2];
+function keypad_clear_box() = [keypad_x - keypad_span, keypad_guide_y - fit, keypad_x + keypad_span, inner_h / 2];
 function inside(b) = max(abs(b[0]), abs(b[2])) < inner_w / 2 - fit && max(abs(b[1]), abs(b[3])) < inner_h / 2 - fit;
 function hits_corners(b) = let(m = fit + max(post_d / 2, boss_d / 2))
   [for (sx = [-1, 1], sy = [-1, 1], c = [post_xy, boss_xy])
     if (overlaps(b, [sx * c[0] - m, sy * c[1] - m, sx * c[0] + m, sy * c[1] + m])) 1] != [];
 battery_box = box(battery, battery_xy);
 power_box = box(power_module, power_xy);
+boards = [esp32_board, adapter_board, ds3231_board];
+for (b = boards) {
+  assert(b[6] == 0, "board stand-ins are not rotated; swap length and width instead");
+  assert(inside(board_box(b)), "a board is outside the walls");
+  assert(!hits_corners(board_box(b)), "a board collides with a pillar or a boss");
+  assert(plate_t + b[3] + b[2] < electronics_h - 8, "a board sits too high to leave room for its parts");
+}
+for (i = [0 : len(boards) - 2], j = [i + 1 : len(boards) - 1])
+  assert(!overlaps(board_box(boards[i]), board_box(boards[j])), "two boards overlap");
+for (b = boards) assert(!overlaps(board_box(b), keypad_clear_box()), "a board runs into the button module");
 for (b = [battery_box, power_box]) {
   assert(inside(b), "battery or power module outside the walls");
   assert(!hits_corners(b), "battery or power module collides with a pillar or a boss");
-  assert(!overlaps(b, board_box(esp32_board)) && !overlaps(b, board_box(adapter_board)),
-         "battery or power module overlaps a board");
+  assert([for (bd = boards) if (overlaps(b, board_box(bd))) 1] == [], "battery or power module overlaps a board");
 }
 assert(!overlaps(battery_box, power_box), "battery overlaps the power module");
 assert(max(battery[2], power_module[2]) + tape_t < electronics_h - 1, "battery or power module too tall");
 assert(inner_w / 2 - power_box[2] < 1.5, "power module's USB-C edge too far from the +X wall");
-assert(abs(power_xy[1]) + usb_notch[0] / 2 < boss_xy[1] - boss_d / 2 - 1, "charging notch runs into a boss");
+assert(abs(power_xy[1]) + usb_notch[0] / 2 < boss_xy[1] - boss_d / 2 - 1, "charging slot runs into a boss");
+assert(inner_w / 2 + board_box(esp32_board)[0] < 3, "ESP32-L's USB-C edge too far from the -X wall");
+assert(abs(esp32_board[5]) + prog_slot[0] / 2 < boss_xy[1] - boss_d / 2 - 1, "programming slot runs into a boss");
+assert(prog_z + prog_slot[1] / 2 < z_lid - 2, "programming slot runs into the lid");
 
 module rounded_rect(w, h, r, t) {
   linear_extrude(t) offset(r) square([w - 2 * r, h - 2 * r], center = true);
@@ -264,30 +293,14 @@ module frame() {
     }
     window_cut();
     keypad_cut();
-    // Charging notch in the +X wall, open toward the lid.
+    // Charging slot in the +X wall, open toward the lid.
     translate([inner_w / 2 - 1, power_xy[1] - usb_notch[0] / 2, z_lid - usb_notch[1]])
       cube([wall + 2, usb_notch[0], usb_notch[1] + 1]);
+    // Programming slot in the -X wall, rounded ends; its top bridges when printed face down.
+    translate([-inner_w / 2 + 1, esp32_board[5], prog_z]) rotate([0, -90, 0])
+      linear_extrude(wall + 2) hull()
+        for (s = [-1, 1]) translate([0, s * (prog_slot[0] - prog_slot[1]) / 2]) circle(d = prog_slot[1]);
     at_corners(boss_xy) translate([0, 0, z_lid - pilot_depth]) cylinder(d = pilot_d, h = pilot_depth + 1);
-  }
-}
-
-// Two grooved rails along a board's long edges and a stop at the +X end.
-module board_rails(b) {
-  l = b[0]; w = b[1]; t = b[2]; lift = b[3];
-  grip = 1.0;   // how far the PCB edge sits in the groove
-  side = 1.6;   // rail wall outside the groove
-  top = 1.2;    // lip above the PCB
-  groove_z = plate_t + lift;
-  h = groove_z + t + fit + top;
-  translate([b[4], b[5], 0]) rotate(b[6]) {
-    for (s = [-1, 1]) difference() {
-      translate([-l / 2, s > 0 ? w / 2 - grip : -(w / 2 + fit + side), 0])
-        cube([l, grip + fit + side, h]);
-      translate([-l / 2 - 1, s > 0 ? w / 2 - grip - 0.01 : -(w / 2 + fit), groove_z])
-        cube([l + 2, grip + fit + 0.01, t + fit]);
-    }
-    translate([l / 2 + fit, -(w / 2 + fit + side), 0])
-      cube([side, w + 2 * (fit + side), groove_z + t]);
   }
 }
 
@@ -299,8 +312,6 @@ module plate() {
       rounded_rect(pw, ph, 1, plate_t);
       // Pillars over the posts; the lid presses them to clamp the panel.
       at_corners(post_xy) cylinder(d = post_d, h = plate_t + electronics_h - fit);
-      board_rails(esp32_board);
-      board_rails(adapter_board);
     }
     translate([0, 0, -1]) boss_shape(boss_d + 2 * fit, plate_t + electronics_h + 2);
     // Clearance for the button module's guides.
@@ -328,7 +339,6 @@ module lid() {
       translate([0, 0, -1]) cylinder(d = screw_d, h = lid_t + 2);
       translate([0, 0, lid_t - screw_head_t]) cylinder(d = screw_head_d, h = lid_t);
     }
-    translate([cable_x - cable_w / 2, -outer_h / 2 - 1, -1]) cube([cable_w, wall + 5, lid_t + 2]);
     for (sx = [-1, 1]) translate([sx * keyhole_dx, outer_h / 2 - 25, -1]) keyhole();
   }
 }
@@ -358,11 +368,14 @@ module panel_dummy() {
   translate([-panel_w / 2, -panel_h / 2, face_t]) cube([panel_w, panel_h, panel_t]);
 }
 
-// PCB outlines at their place in the rails (plate coordinates).
+// PCB outlines on their standoffs (plate coordinates), with the ESP32-L's USB-C.
 module board_dummies() {
-  for (b = [esp32_board, adapter_board])
-    translate([b[4], b[5], plate_t + b[3]]) rotate(b[6]) translate([-b[0] / 2, -b[1] / 2, 0])
+  for (b = [esp32_board, adapter_board, ds3231_board])
+    translate([b[4], b[5], plate_t + b[3]]) translate([-b[0] / 2, -b[1] / 2, 0])
       cube([b[0], b[1], b[2]]);
+  translate([esp32_board[4] - esp32_board[0] / 2 - 1, esp32_board[5] - usb_c[0] / 2,
+             plate_t + esp32_board[3] + esp32_board[2]])
+    cube([8, usb_c[0], esp32_usb_h]);
 }
 
 // Pouch cell and power module, hanging from the lid's inner face (lid

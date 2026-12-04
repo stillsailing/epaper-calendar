@@ -87,6 +87,8 @@ String cacheTag(uint32_t date) {
 
 File cacheStage() { return cacheBegin() ? LittleFS.open(kStaging, "w") : File(); }
 
+void cacheUnstage() { LittleFS.remove(kStaging); }
+
 const char *cacheCommit(uint32_t date, const String &tag, bool &changed) {
   changed = false;
   if (const char *error = decodeFile(kStaging, nullptr)) {

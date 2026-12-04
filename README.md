@@ -14,7 +14,7 @@
 | --- | --- |
 | ESP32-L + DESPI-C73 + GDEP073E01 | 已有。接线见 `docs/hardware.md` |
 | DS3231 时钟模块 | I²C 接口，已接好。带纽扣电池座，主电源断开后继续计时。没有它时只能长期插 USB 电源 |
-| 电池 | 计划用 3.7 V、2000 mAh 的可充电锂电池，插在充电 + 3.3V/5V 一体电源模块上，模块的 3V3、GND 接橙色排针，绕开板载 AMS1117。接之前要先测模块在日历睡着后会不会自动断电。用模块的 USB-C 口充电。怎么接、为什么、续航估算见 `docs/hardware.md`。不做电量检测，电池耗尽后屏幕停在最后一页；外壳里电池和模块的位置见 `docs/enclosure.md`（按占位尺寸画的示意） |
+| 电池 | 计划用 3.7 V、2000 mAh 的可充电锂电池，焊在充电 + 3.3V/5V 一体电源模块上（电池插头和模块插座的线序相反，插座不用），模块的 3V3、GND 接橙色排针，绕开板载 AMS1117。2026-12-02 第一次接上时模块的电量灯亮，但开发板没通电，原因待万用表到了再查；还要测模块在日历睡着后会不会自动断电。用模块的 USB-C 口充电。怎么接、为什么、续航估算见 `docs/hardware.md`。不做电量检测，电池耗尽后屏幕停在最后一页；外壳里电池和模块的位置见 `docs/enclosure.md`（按占位尺寸画的示意） |
 
 DS3231 接在 ESP32-L 下排的 SDA（GPIO21）和 SCL（GPIO22），已在实物上验证。排针上印的是 A4、T0、MISO 这类别名，对应的 GPIO 编号见 `docs/hardware.md`，整体接线见 `preview/wiring.html`。
 
@@ -63,7 +63,7 @@ python3 scripts/set_rtc.py /dev/cu.usbserial-XXXX
 - 生成页面后，用浏览器打开 `preview/calendar.html` 就能预览：页面上有和外壳一样的 7 个按键（也可以用键盘操作），能把“今天”设成任意日期，旁边显示和固件一样的串口日志。改了页面设计后，重新运行 `generate_pages.py`，再刷新网页即可。
 - 每个月还会生成一张整月月历 `YYYY-MM.png`，给月历键用。13 张约 76 KB。固件按 `generate_pages.py` 里 `MONTH_GRID_*` 的格子位置给今天那一格换色。改月历版式时，要同步修改固件里的 `kMonthGrid*`，测试会检查两边是否一致。
 - 也可以用其他工具设计页面。只要文件名是 `YYYY-MM-DD.png`（月历是 `YYYY-MM.png`），尺寸是 800 × 480，放进同一个目录即可。`fallback.png` 用于时钟未设置或缺少当天页面的情况，`battery.png` 是电量不足时显示的“请更换电池”页面。
-- 黄历风每张页面压缩后约 4 KB，365 天约 1.56 MB，数据分区容量是 2.19 MB（2,293,760 字节；2026-12-01 让出 512 KB 给下载页面的缓存）。照片类页面每张约 85 KB，放不下一整年。`pack_calendar.py` 会打印用量，超出容量时直接报错。
+- 黄历风每张页面压缩后约 4 KB，365 天约 1.56 MB，数据分区容量是 1.81 MB（1,900,544 字节；2026-12-01 和 2026-12-04 两次让出空间给下载页面的缓存）。照片类页面每张约 66 KB，放不下一整年，只能联网下载。`pack_calendar.py` 会打印用量，超出容量时直接报错。
 - `pack_calendar.py` 支持 `--fit`、`--rotate`、`--dither`，含义和 `convert_image.py` 相同。
 
 ## 固件行为
@@ -129,9 +129,9 @@ DS3231 模式每次醒来：读取 DS3231 时间 → 如果日期变了，从 Fl
 - **图片要求：** 800 × 480 的 PNG，最好已经只用屏幕的六种颜色（日序 2027 就是）。设备按最近色映射，不做抖动；照片之类先用 `convert_image.py` 转好再上传。单张不超过 256 KB，不支持隔行扫描和 16 位 PNG。
 - **显示顺序：** 下载的页面 → 本地烧录的页面 → `fallback.png`。下载的页面没有 2026 年 12 月的，这个月照常显示本地黄历页，2027-01-01 起换成日序。月历键、节日键仍用本地数据。
 - **更新：** 每次都带上次的 ETag 去问，服务器上的图没变只回 304，几乎不耗流量；换了图（同一个文件名）就重新下载，正在显示的那一页变了会马上重刷。服务器上删掉的图（404），设备也删掉缓存，回到本地页面。
-- **缓存：** 存在 Flash 的 `cache` 分区（512 KB，LittleFS），保留过去 7 天和未来 7 天，更早的自动删掉。每张下载后先完整解码一遍，解不出来就不用。
+- **缓存：** 存在 Flash 的 `cache` 分区（896 KB，LittleFS），保留昨天和未来 7 天，更早的自动删掉。服务器上的名画页平均每张 66 KB、最大 110 KB，任意连续 8 天最多 612 KB。每张下载后先完整解码一遍，解不出来就不用。
 - **失败时：** 连不上 Wi-Fi 或服务器就跳过，第二天再试，屏幕不受影响。HTTPS 用固件里内置的 Let's Encrypt 和 ZeroSSL 根证书校验服务器证书（不检查证书日期）。
-- **耗电：** 估计每天 5–10 秒、约 0.3 mAh，需要实测。
+- **耗电：** 页面没变时实测一次同步 6–8 秒。每天通常只有新进窗口的 1 张要下载（约 66 KB），耗时需要实测。
 
 细节见 `docs/connectivity.md`。
 
@@ -155,7 +155,7 @@ DS3231 模式每次醒来：读取 DS3231 时间 → 如果日期变了，从 Fl
 | `firmware/epaper_calendar/net_sync.*` | 每日用 HTTPS 下载页面（ETag 条件请求），内置根证书 |
 | `firmware/epaper_calendar/page_cache.*` | 下载页面的缓存（`cache` 分区，LittleFS） |
 | `firmware/epaper_calendar/png_page.*` | 在设备上逐行解码 PNG 页面，直接送给屏幕 |
-| `firmware/epaper_calendar/partitions.csv` | 4 MB Flash 分区：程序 1.25 MB，页面数据 2.19 MB，下载缓存 512 KB |
+| `firmware/epaper_calendar/partitions.csv` | 4 MB Flash 分区：程序 1.25 MB，页面数据 1.81 MB，下载缓存 896 KB |
 | `firmware/epaper_calendar/Display_EPD_W21*` | 原样保留的厂商屏幕驱动 |
 | `firmware/epaper_calendar/image.h` | 厂商示例图，原样保留，**不再编译进固件** |
 | `scripts/generate_pages.py` | 生成每日页面、月历、fallback、“请更换电池”和配网页面 PNG |

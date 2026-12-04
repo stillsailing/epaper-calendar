@@ -25,6 +25,7 @@ String cacheTag(uint32_t date);
 // then makes it the page for `date`. `changed` tells whether it differs from
 // the page cached before.
 File cacheStage();
+void cacheUnstage();  // Drops a failed download.
 const char *cacheCommit(uint32_t date, const String &tag, bool &changed);
 
 // True if a page was cached for `date`.
