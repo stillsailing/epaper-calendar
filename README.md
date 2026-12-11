@@ -14,7 +14,7 @@
 | --- | --- |
 | ESP32-L + DESPI-C73 + GDEP073E01 | 已有。接线见 `docs/hardware.md` |
 | DS3231 时钟模块 | I²C 接口，已接好。带纽扣电池座，主电源断开后继续计时。没有它时只能长期插 USB 电源 |
-| 电池 | 计划用 3.7 V、2000 mAh 的可充电锂电池，焊在充电 + 3.3V/5V 一体电源模块上（电池插头和模块插座的线序相反，插座不用），模块的 3V3、GND 接橙色排针，绕开板载 AMS1117。2026-12-02 第一次接上时模块的电量灯亮，但开发板没通电，原因待万用表到了再查；还要测模块在日历睡着后会不会自动断电。用模块的 USB-C 口充电。怎么接、为什么、续航估算见 `docs/hardware.md`。不做电量检测，电池耗尽后屏幕停在最后一页；外壳里电池和模块的位置见 `docs/enclosure.md`（按占位尺寸画的示意） |
+| 电池 | 计划用 3.7 V、2000 mAh 的可充电锂电池，焊在 TP4056 充电板的 B+/B− 上，TP4056 的输出经一块升降压稳压板（输出选 3.3 V）接橙色排针，绕开板载 AMS1117。2026-12-10 接好并点亮，实测电池 3.87 V → 充电板 3.8 V → 稳压板 3.27 V。最早买的充电 + 3.3V/5V 一体模块排针上量不到任何电压，2026-12-06 退货；中途还买错过 MP1584EN 降压板（最低输入 5.3 V，带不了单节锂电池），也退了。用 TP4056 的 USB-C 口充电。怎么接、为什么、续航估算见 `docs/hardware.md`。不做电量检测，电池耗尽后屏幕停在最后一页；外壳里电池和模块的位置见 `docs/enclosure.md`（按占位尺寸画的示意） |
 
 DS3231 接在 ESP32-L 下排的 SDA（GPIO21）和 SCL（GPIO22），已在实物上验证。排针上印的是 A4、T0、MISO 这类别名，对应的 GPIO 编号见 `docs/hardware.md`，整体接线见 `preview/wiring.html`。
 
@@ -168,10 +168,11 @@ DS3231 模式每次醒来：读取 DS3231 时间 → 如果日期变了，从 Fl
 | `docs/hardware.md` | GPIO、DS3231 接线、电池供电与电量检测、分区与数据格式 |
 | `preview/calendar.html` | 网页版日历模拟器：显示 `.build/pages/` 里的页面，按键逻辑和固件一致，浏览器直接打开 |
 | `preview/wiring.html` | 接线图：屏幕、DS3231、按键、电池怎么接，附接线表和材料清单，浏览器直接打开 |
-| `enclosure/calendar_frame.scad` | 3D 打印相框模型（OpenSCAD） |
+| `enclosure/calendar_frame.scad` | 相框模型（OpenSCAD，参数化）：现在的方案，只打印边框一件，外形 200 × 140 mm |
+| `enclosure/laser_cut.py`、`enclosure/laser-cut.pdf` | 激光切割版本（备选）：出 DXF 切割文件和核对用的 PDF，切割文件在 `.build/enclosure/laser/` |
 | `enclosure/build_viewer.py` | 导出 STL，生成 three.js 3D 预览页面 |
 | `enclosure/viewer.html` | 3D 预览页面，浏览器直接打开（由上面的脚本生成） |
-| `docs/enclosure.md` | 外壳尺寸记录、打印与组装说明 |
+| `docs/enclosure.md` | 外壳尺寸记录、打印/切割与组装说明 |
 | `vendor/ESP32-GDEP073E01.zip` | 用户提供的原始厂商压缩包 |
 
 ## 单张图片转换

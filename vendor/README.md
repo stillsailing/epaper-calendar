@@ -1,7 +1,7 @@
 # 厂商资料
 
 - `panel-spec.png`：屏幕 GDEP073E01 的厂商参数表截图（用户提供，2026-12-03），要点记在 `docs/hardware.md`。
-- 其余图片是用户拍的实物或卖家商品图：`esp32.png` 开发板，`ds3231.jpg` 时钟模块，`buttons-*.png` 按键模块，`charge.png` 电源模块商品图，`battery.png` 电源模块和锂电池实物，`settled.png` 第一次刷出日历页时屏幕、DESPI-C73 和开发板的整体照片（能看到排线从屏幕下边中间出来）。
+- 其余图片是用户拍的实物或卖家商品图：`esp32.png` 开发板，`ds3231.jpg` 时钟模块，`buttons-*.png` 按键模块，`charge.png` 电源模块商品图，`battery.png` 电源模块和锂电池实物（这块模块没有输出，2026-12-06 已退货），`charge-tp4056.png` 和 `regulator-mp1584.png` 是换购时的商品图，TP4056 充电板和 MP1584EN 降压板（后者最低输入 5.3 V，带不了单节锂电池，已退货），`power-boards.png` 是 2026-12-10 到货的实物：上面黑板是升降压稳压板（`VIN`/`EN`/`GND` 进、`OUT`/`GND` 出，三对焊盘选 5V/4V2/3V3），下面蓝板是 TP4056 充电板（丝印 `ZX-056`，四针 `B+`/`B−`/`OUT+`/`OUT−`），接法见 `docs/hardware.md`，`settled.png` 第一次刷出日历页时屏幕、DESPI-C73 和开发板的整体照片（能看到排线从屏幕下边中间出来）。
 
 # 厂商源码来源
 

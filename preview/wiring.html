@@ -197,18 +197,18 @@ svg.focusing [data-net].hot { opacity: 1; }
 <div class="page">
   <header>
     <h1>墨水屏日历接线图</h1>
-    <p class="lede">ESP32-L、DESPI-C73 转接板、GDEP073E01 屏幕和 DS3231 时钟都已经接好。这张图补上 7 键按键模块：按键线按模块自带排线的实物颜色画，顺着排线的顺序分配引脚，线互不交叉。电池画成虚线：锂电池焊在 ⑧ 充电 + 3.3V/5V 电源模块的 BAT、GND 孔上（电池插头和模块插座的线序相反，插座不用），模块下边一组排针的 3V3、GND 接开发板橙色排针。接之前要先测模块会不会在日历睡着后自动断电。开发板照近照 <code>vendor/esp32.png</code> 的方向画（USB 口朝右），每个排针旁边的字和板上丝印一一对应。</p>
+    <p class="lede">ESP32-L、DESPI-C73 转接板、GDEP073E01 屏幕和 DS3231 时钟都已经接好。这张图补上 7 键按键模块：按键线按模块自带排线的实物颜色画，顺着排线的顺序分配引脚，线互不交叉。电池这一路 2026-12-10 接好并点亮了：锂电池焊在 ⑧ TP4056 充电板的 B+、B− 上，⑧ 的 OUT+、OUT− 接 ⑨ 升降压稳压板的 VIN、GND，⑨ 的 OUT、GND 接开发板橙色排针。两块板都照实物方向画（<code>vendor/power-boards.png</code>），⑨ 的 VIN 在左、OUT 在右，所以来自 ⑧ 的两根线绕到它下面。实测三段：电池 3.87 V、⑧ 的 OUT 3.8 V、⑨ 的 OUT 3.27 V。<b>⑨ 出厂时三对焊盘一对都没短，输出只有 0.51 V；焊上 3V3 那对才正常。</b>开发板照近照 <code>vendor/esp32.png</code> 的方向画（USB 口朝右），每个排针旁边的字和板上丝印一一对应。</p>
     <dl class="meta">
       <div><dt>依据</dt><dd class="mono">docs/hardware.md · epaper_calendar.ino</dd></div>
       <div><dt>已上板验证</dt><dd>屏幕、USB 供电、DS3231 校时和断电走时、零点唤醒、按键和任意键唤醒、配网</dd></div>
-      <div><dt>还没上板</dt><dd>电池</dd></div>
+      <div><dt>还没测</dt><dd>睡一整天、睡眠电流</dd></div>
     </dl>
   </header>
 
   <div class="sheet">
     <svg id="wiring" viewBox="0 0 1250 1016" role="img" aria-labelledby="dg-title dg-desc">
       <title id="dg-title">墨水屏日历接线图</title>
-      <desc id="dg-desc">按键模块从正面看，从左到右是月历、上个节日、上一天、今天、下一天、下个节日、配网，分别连灰、紫、蓝、绿、黄、橙、红线。按键改成按下接 3.3 V：黑线 G 接上排 3V3，白线 V 接上排 GND（RESET 右边第一个），灰、紫、蓝、绿线依次接上排 A19、A18、A4、A5，黄、橙、红线绕过左边接下排 T0、T2、T3。DS3231 的 GND、VCC、SDA、SCL 接下排 GND、3V3、SDA、SCL。DESPI-C73 插在开发板左侧 8 针上。电池画成虚线（计划，还没接）：锂电池的红线、黑线剪掉插头后焊在电源模块的 BAT、GND 孔上，模块的 3V3、GND 接橙色排针的 3.3V、GND，模块的 5V 不接。充电用电源模块上的 USB-C 口。</desc>
+      <desc id="dg-desc">按键模块从正面看，从左到右是月历、上个节日、上一天、今天、下一天、下个节日、配网，分别连灰、紫、蓝、绿、黄、橙、红线。按键改成按下接 3.3 V：黑线 G 接上排 3V3，白线 V 接上排 GND（RESET 右边第一个），灰、紫、蓝、绿线依次接上排 A19、A18、A4、A5，黄、橙、红线绕过左边接下排 T0、T2、T3。DS3231 的 GND、VCC、SDA、SCL 接下排 GND、3V3、SDA、SCL。DESPI-C73 插在开发板左侧 8 针上。锂电池的红线、黑线剪掉插头后焊在 TP4056 充电板的 B+、B− 针上，充电板的 OUT+、OUT− 接升降压稳压板的 VIN、GND，稳压板的 OUT、GND 接橙色排针的 3.3V、GND。稳压板上 3V3 那对焊盘已经短接，空载实测 3.27 V。充电用 TP4056 上的 USB-C 口。</desc>
       <defs><pattern id="grid" width="20" height="20" patternUnits="userSpaceOnUse"><path d="M20 0H0V20" class="gridline"/></pattern><pattern id="fpc-lines" width="4" height="10" patternUnits="userSpaceOnUse"><rect width="1.4" height="10" class="fpc-line"/></pattern></defs>
       <rect width="1250" height="1016" fill="url(#grid)"/>
       <g transform="translate(54 166.8) scale(.8)">
@@ -467,61 +467,81 @@ svg.focusing [data-net].hot { opacity: 1; }
       <text x="916" y="864" class="c-body">⑤ CR2032 随模块附带</text>
       <text x="916" y="882" class="c-body">32K、SQW 不接</text>
       <text x="916" y="900" class="c-body">POWER 灯：改用电池前焊掉</text>
-      <!-- ⑧ power module as photographed (vendor/battery.png), turned a quarter left: USB-C on the
-           left, pin headers along the bottom (red row 5V on the left group, 3V3 on the right group,
-           black row GND), battery socket with its BAT and GND holes on the right. -->
-      <rect x="830" y="150" width="190" height="120" rx="5" class="keypcb plan-edge"/>
-      <text x="925" y="142" class="c-body" text-anchor="middle">⑧ 电源模块（充电 + 3.3V/5V）</text>
-      <circle cx="840" cy="160" r="4.5" class="ring"/><circle cx="1010" cy="160" r="4.5" class="ring"/>
-      <circle cx="840" cy="260" r="4.5" class="ring"/><circle cx="1010" cy="260" r="4.5" class="ring"/>
-      <rect x="822" y="190" width="14" height="34" rx="4" class="shield"/><rect x="826" y="197" width="5" height="20" rx="2.5" class="hole"/>
-      <text x="816" y="211" class="c-body" text-anchor="end">USB-C 充电口</text>
-      <rect x="896" y="155" width="22" height="13" rx="2" class="shield"/><rect x="901" y="158" width="12" height="7" rx="1" class="led"/>
-      <text x="922" y="165" class="silk silk-sm">开关键</text>
-      <text x="925" y="196" class="silk" font-size="10.5" text-anchor="middle" font-weight="700">锂电池充电</text>
-      <text x="925" y="212" class="silk" font-size="10.5" text-anchor="middle" font-weight="700">3.3V / 5V 输出</text>
-      <rect x="850" y="238" width="64" height="12" rx="2" class="hdr-red"/><rect x="850" y="252" width="64" height="12" rx="2" class="hdr-black"/>
-      <rect x="924" y="238" width="64" height="12" rx="2" class="hdr-red"/><rect x="924" y="252" width="64" height="12" rx="2" class="hdr-black"/>
-      <g class="pinpad">
-        <rect x="853.5" y="241.5" width="5" height="5"/><rect x="866.5" y="241.5" width="5" height="5"/><rect x="879.5" y="241.5" width="5" height="5"/><rect x="892.5" y="241.5" width="5" height="5"/><rect x="905.5" y="241.5" width="5" height="5"/>
-        <rect x="853.5" y="255.5" width="5" height="5"/><rect x="866.5" y="255.5" width="5" height="5"/><rect x="879.5" y="255.5" width="5" height="5"/><rect x="892.5" y="255.5" width="5" height="5"/><rect x="905.5" y="255.5" width="5" height="5"/>
-        <rect x="927.5" y="241.5" width="5" height="5"/><rect x="940.5" y="241.5" width="5" height="5"/><rect x="953.5" y="241.5" width="5" height="5"/><rect x="966.5" y="241.5" width="5" height="5"/><rect x="979.5" y="241.5" width="5" height="5"/>
-        <rect x="927.5" y="255.5" width="5" height="5"/><rect x="940.5" y="255.5" width="5" height="5"/><rect x="953.5" y="255.5" width="5" height="5"/><rect x="966.5" y="255.5" width="5" height="5"/><rect x="979.5" y="255.5" width="5" height="5"/>
-      </g>
-      <g data-net="pm-5v"><text x="882" y="233" class="silk mono silk-sm" text-anchor="middle">5V/GND 不接</text></g>
-      <text x="956" y="233" class="silk mono silk-sm" text-anchor="middle">3V3 / GND</text>
-      <rect x="994" y="176" width="24" height="16" class="silk-box"/>
-      <circle cx="1000" cy="184" r="4" class="ring"/><rect x="1008" y="180" width="8" height="8" class="ring"/>
-      <text x="1006" y="172" class="silk mono silk-sm" text-anchor="middle">BAT</text>
-      <rect x="1008" y="198" width="20" height="28" rx="2" class="socket"/>
-      <path d="M1011 201L1025 223M1025 201L1011 223" class="nc-warn"/>
-      <text x="1000" y="207" class="silk silk-sm" text-anchor="middle">+</text>
-      <text x="1000" y="224" class="silk silk-sm" text-anchor="middle">−</text>
-      <rect x="994" y="230" width="24" height="16" class="silk-box"/>
-      <circle cx="1000" cy="238" r="4" class="ring"/><rect x="1008" y="234" width="8" height="8" class="ring"/>
-      <text x="1006" y="257" class="silk mono silk-sm" text-anchor="middle">GND</text>
-      <g data-net="pm-3v3"><path d="M943 244L936.5 251V269Q936.5 278 927.5 278H753Q744 278 744 287V317" class="halo"/><path d="M943 244L936.5 251V269Q936.5 278 927.5 278H753Q744 278 744 287V317" class="w w-3v3 plan"/><circle cx="943" cy="244" r="3.5" class="d-3v3"/><circle cx="744" cy="317" r="4.5" class="d-3v3"/></g>
-      <g data-net="pm-gnd"><path d="M969 258V281Q969 290 960 290H775Q766 290 766 299V317" class="halo"/><path d="M969 258V281Q969 290 960 290H775Q766 290 766 299V317" class="w w-gnd plan"/><circle cx="969" cy="258" r="3.5" class="d-gnd"/><circle cx="766" cy="317" r="4.5" class="d-gnd"/></g>
+      <!-- ⑦⑧⑨ Li-ion, TP4056 charger and the buck-boost regulator (vendor/power-boards.png).
+           Both boards are drawn as photographed: the regulator's VIN/EN/GND sit on its left
+           edge and OUT/GND on its right, so the two wires from the charger wrap under it.
+           Inline font-size needs style="", since the .mono rule would override the attribute. -->
+      <text x="820" y="144" class="c-body">⑨ 升降压稳压板</text>
+      <rect x="790" y="148" width="150" height="74" rx="5" class="keypcb"/>
+      <rect x="836" y="170" width="38" height="32" rx="3" class="shield"/>
+      <text x="855" y="190" class="silk mono" style="font-size:9px" text-anchor="middle">1R5</text>
+      <rect x="872" y="162" width="8" height="5" class="pinpad"/><rect x="872" y="169" width="8" height="5" class="pinpad"/><text x="876" y="158" class="silk mono" style="font-size:5.5px" text-anchor="middle">5V</text><rect x="890" y="162" width="8" height="5" class="pinpad"/><rect x="890" y="169" width="8" height="5" class="pinpad"/><text x="894" y="158" class="silk mono" style="font-size:5.5px" text-anchor="middle">4V2</text><rect x="908" y="162" width="8" height="5" class="hdr-red"/><rect x="908" y="169" width="8" height="5" class="hdr-red"/><text x="912" y="158" class="silk mono" style="font-size:5.5px" text-anchor="middle">3V3</text>
+      <rect x="786" y="160" width="10" height="8" rx="1" class="hdr-red"/>
+      <rect x="786" y="182" width="10" height="8" rx="1" class="pinpad"/>
+      <rect x="786" y="200" width="10" height="8" rx="1" class="hdr-black"/>
+      <rect x="934" y="176" width="10" height="8" rx="1" class="hdr-red"/>
+      <rect x="934" y="200" width="10" height="8" rx="1" class="hdr-black"/>
+      <text x="801" y="167" class="silk mono silk-sm">VIN</text>
+      <text x="801" y="189" class="silk mono silk-sm">EN</text>
+      <text x="801" y="207" class="silk mono silk-sm">GND</text>
+      <text x="930" y="186" class="silk mono silk-sm" text-anchor="end">OUT</text>
+      <text x="930" y="207" class="silk mono silk-sm" text-anchor="end">GND</text>
+      <text x="801" y="217" class="silk mono" style="font-size:6.5px">PS</text>
+      <text x="790" y="292" class="c-body">3V3 那对焊盘已短接 · 空载实测 3.27 V</text>
+      <text x="1016" y="144" class="c-body" text-anchor="middle">⑦ 锂电池</text>
+      <rect x="974" y="152" width="84" height="48" rx="6" class="cell"/>
+      <text x="1016" y="172" class="cell-text" style="font-size:10px" text-anchor="middle" font-weight="700">锂电池</text>
+      <text x="1016" y="188" class="cell-text mono" style="font-size:8px" text-anchor="middle">3.7V 2000mAh</text>
+      <text x="1156" y="144" class="c-body" text-anchor="middle">⑧ TP4056 充电板</text>
+      <rect x="1090" y="148" width="132" height="97" rx="5" class="keypcb"/>
+      <rect x="1216" y="178" width="20" height="34" rx="4" class="shield"/><rect x="1221" y="185" width="10" height="20" rx="2.5" class="hole"/>
+      <text x="1160" y="174" class="silk" style="font-size:11px" text-anchor="middle" font-weight="700">TP4056</text>
+      <text x="1160" y="189" class="silk mono silk-sm" text-anchor="middle">ZX-056</text>
+      <circle cx="1146" cy="208" r="3" class="led"/><circle cx="1160" cy="208" r="3" class="led"/>
+      <rect x="1074" y="164" width="16" height="8" rx="1" class="hdr-red"/>
+      <rect x="1074" y="182" width="16" height="8" rx="1" class="hdr-black"/>
+      <rect x="1074" y="208" width="16" height="8" rx="1" class="hdr-red"/>
+      <rect x="1074" y="226" width="16" height="8" rx="1" class="hdr-black"/>
+      <text x="1096" y="172" class="silk mono silk-sm">B+</text>
+      <text x="1096" y="190" class="silk mono silk-sm">B−</text>
+      <text x="1096" y="216" class="silk mono silk-sm">OUT+</text>
+      <text x="1096" y="234" class="silk mono silk-sm">OUT−</text>
+      <text x="1156" y="264" class="c-body" text-anchor="middle">USB-C：充电就插这里</text>
+      <text x="1156" y="280" class="c-body" text-anchor="middle">认丝印，别认针的上下顺序</text>
       <g data-net="bat">
-      <path d="M1124 184H1012" class="cab-case plan"/><path d="M1124 184H1012" class="cab k7 plan"/><circle cx="1012" cy="184" r="3.5" class="kd7 dot"/>
-      <text x="1068" y="174" class="c-body" text-anchor="middle">红线（+）</text>
-      <path d="M1124 238H1012" class="cab-case plan"/><path d="M1124 238H1012" class="cab kg plan"/><circle cx="1012" cy="238" r="3.5" class="kdg dot"/>
-      <text x="1068" y="257" class="c-body" text-anchor="middle">黑线（−）</text></g>
-      <text x="1078" y="215" class="c-warn" text-anchor="middle">插座不用</text>
-      <rect x="1124" y="166" width="112" height="90" rx="8" class="cell"/>
-      <text x="1180" y="206" class="cell-text" font-size="12" text-anchor="middle" font-weight="700">锂电池</text>
-      <text x="1180" y="224" class="cell-text mono" font-size="9.5" text-anchor="middle">3.7V 2000mAh</text>
-      <text x="1180" y="154" class="c-body" text-anchor="middle">⑦ 锂电池</text>
-      <text x="1180" y="276" class="c-body" text-anchor="middle">剪掉插头，红线焊 BAT</text>
-      <text x="1180" y="292" class="c-body" text-anchor="middle">黑线焊 GND</text>
-      <text x="966" y="450" class="c-title">⑦⑧ 锂电池供电（计划）</text>
-      <text x="1232" y="450" class="tag-tbd" text-anchor="end">还没接 · 要先测</text>
-      <text x="966" y="468" class="c-body">锂电池 → ⑧ 电源模块的 3V3、GND →</text>
-      <text x="966" y="486" class="c-body">橙色排针 3.3V、GND；⑧ 的 5V 不接</text>
-      <text x="966" y="504" class="c-body">充电插 ⑧ 的 USB-C，开发板的 USB 充不了</text>
-      <text x="966" y="522" class="c-body">电池红线焊 BAT 孔、黑线焊 GND 孔</text>
-      <text x="966" y="540" class="c-warn">先测：日历睡着后 ⑧ 会不会自动断电</text>
-      <text x="966" y="558" class="c-warn">插开发板 USB 前先拔掉 ⑧ 的两根线</text>
+        <path d="M1058 168H1074" class="cab-case"/><path d="M1058 168H1074" class="cab k7"/>
+        <circle cx="1058" cy="168" r="3.5" class="kd7 dot"/>
+        <path d="M1058 186H1074" class="cab-case"/><path d="M1058 186H1074" class="cab kg"/>
+        <circle cx="1058" cy="186" r="3.5" class="kdg dot"/>
+      </g>
+      <g data-net="pm-vin">
+        <path d="M1074 212H1039Q1030 212 1030 221V239Q1030 248 1021 248H761Q752 248 752 239V173Q752 164 761 164H790" class="halo"/>
+        <path d="M1074 212H1039Q1030 212 1030 221V239Q1030 248 1021 248H761Q752 248 752 239V173Q752 164 761 164H790" class="w w-3v3"/>
+        <circle cx="1074" cy="212" r="3.5" class="d-3v3"/><circle cx="790" cy="164" r="3.5" class="d-3v3"/>
+      </g>
+      <g data-net="pm-ingnd">
+        <path d="M1074 230H1070Q1061 230 1061 239V263Q1061 272 1052 272H781Q772 272 772 263V213Q772 204 781 204H790" class="halo"/>
+        <path d="M1074 230H1070Q1061 230 1061 239V263Q1061 272 1052 272H781Q772 272 772 263V213Q772 204 781 204H790" class="w w-gnd"/>
+        <circle cx="1074" cy="230" r="3.5" class="d-gnd"/><circle cx="790" cy="204" r="3.5" class="d-gnd"/>
+      </g>
+      <g data-net="pm-3v3">
+        <path d="M940 180H949Q958 180 958 171V137Q958 128 949 128H753Q744 128 744 137V317" class="halo"/>
+        <path d="M940 180H949Q958 180 958 171V137Q958 128 949 128H753Q744 128 744 137V317" class="w w-3v3"/>
+        <circle cx="940" cy="180" r="3.5" class="d-3v3"/><circle cx="744" cy="317" r="4.5" class="d-3v3"/>
+      </g>
+      <g data-net="pm-gnd">
+        <path d="M940 204H949Q958 204 958 213V223Q958 232 949 232H775Q766 232 766 241V317" class="halo"/>
+        <path d="M940 204H949Q958 204 958 213V223Q958 232 949 232H775Q766 232 766 241V317" class="w w-gnd"/>
+        <circle cx="940" cy="204" r="3.5" class="d-gnd"/><circle cx="766" cy="317" r="4.5" class="d-gnd"/>
+      </g>
+      <text x="966" y="450" class="c-title">⑦⑧⑨ 锂电池供电</text>
+      <text x="1232" y="450" class="tag-have" text-anchor="end">已接好 · 2026-12-10</text>
+      <text x="966" y="468" class="c-body">电池红、黑线 → ⑧ 的 B+、B−</text>
+      <text x="966" y="486" class="c-body">⑧ 的 OUT+、OUT− → ⑨ 的 VIN、GND</text>
+      <text x="966" y="504" class="c-body">⑨ 的 OUT、GND → 橙色排针 3.3V、GND</text>
+      <text x="966" y="522" class="c-body">⑨ 的 3V3 焊盘已短接，空载实测 3.27 V</text>
+      <text x="966" y="540" class="c-body">充电插 ⑧ 的 USB-C，开发板的 USB 充不了</text>
+      <text x="966" y="558" class="c-warn">插开发板 USB 前先拔掉 ⑨ 的两根线</text>
       <rect x="960" y="578" width="276" height="238" rx="8" class="legend-box"/>
       <text x="976" y="602" class="c-title">图例</text>
       <text x="976" y="624" class="c-body">电源和 DS3231 的线按用途配色：</text>
@@ -536,8 +556,8 @@ svg.focusing [data-net].hot { opacity: 1; }
       <path d="M976 664H984" class="cab-case"/><path d="M976 664H984" class="cab k7"/>
       <path d="M992 664H1000" class="cab-case"/><path d="M992 664H1000" class="cab kg"/>
       <text x="1010" y="668" class="c-body">电池线</text>
-      <path d="M1068 664H1104" class="w w-gnd plan"/>
-      <text x="1112" y="668" class="c-body">虚线：计划，还没接</text>
+      <path d="M1068 664H1104" class="w w-gnd"/>
+      <text x="1112" y="668" class="c-body">实线：都已接好</text>
       <text x="976" y="698" class="c-body">按键线是模块自带排线的实物颜色：</text>
       <path d="M984 714V736" class="cab-case"/><path d="M984 714V736" class="cab kg"/>
       <text x="984" y="754" class="c-body mono" text-anchor="middle">G</text>
@@ -601,11 +621,13 @@ svg.focusing [data-net].hot { opacity: 1; }
             <tr data-net="key-v"><td><span class="sw cab-sw" style="background:var(--kv)"></span>白 · V</td><td>上排 GND</td><td class="note">RESET 右边第一个（原来黑线的位置）。模块上的电阻变成下拉，Power 灯反接后不亮</td></tr>
           </tbody>
           <tbody>
-            <tr><th colspan="3">⑦⑧ 锂电池供电（计划，还没接）</th></tr>
-            <tr data-net="bat"><td><span class="sw cab-sw" style="background:var(--k7)"></span>⑦ 电池红线、黑线</td><td>⑧ 的 BAT、GND 孔</td><td class="note">剪掉插头直接焊：红线焊 BAT，黑线焊 GND。电池插头和 ⑧ 的插座线序相反（卖家确认），插座不用。剪线一次剪一根</td></tr>
-            <tr data-net="pm-3v3"><td><span class="sw" style="background:var(--w-3v3)"></span>⑧ 3V3</td><td>橙色排针 3.3V</td><td class="note">⑧ 下边右边一组（3V3）的红色针，插哪个都行</td></tr>
-            <tr data-net="pm-gnd"><td><span class="sw" style="background:var(--w-gnd)"></span>⑧ GND</td><td>橙色排针 GND</td><td class="note">同一组的黑色针。两头都是公针，用母对母杜邦线</td></tr>
-            <tr data-net="pm-5v"><td><span class="sw" style="background:var(--w-5v)"></span>⑧ 5V</td><td>不接</td><td class="note">接开发板 5V 又要经过板载 AMS1117；3V3 和 5V 只能接一路</td></tr>
+            <tr><th colspan="3">⑦⑧⑨ 锂电池供电（2026-12-10 接好并点亮）</th></tr>
+            <tr data-net="bat"><td><span class="sw cab-sw" style="background:var(--k7)"></span>⑦ 电池红线、黑线</td><td>⑧ 的 <span class="mono">B+</span>、<span class="mono">B−</span></td><td class="note">剪掉插头直接焊（一次剪一根，剪完立刻包胶布，两根一起剪会短路）。<b>认丝印，不要认针的上下顺序</b>：红线焊标 B+ 的针，黑线焊标 B− 的针</td></tr>
+            <tr data-net="pm-vin"><td><span class="sw" style="background:var(--w-3v3)"></span>⑧ <span class="mono">OUT+</span></td><td>⑨ 的 <span class="mono">VIN</span></td><td class="note">走 OUT 而不是 B，电池的过放、过流保护才起作用。这一段是电池电压 3.0–4.2 V，不是 3.3 V</td></tr>
+            <tr data-net="pm-ingnd"><td><span class="sw" style="background:var(--w-gnd)"></span>⑧ <span class="mono">OUT−</span></td><td>⑨ 的 <span class="mono">GND</span>（左边那个）</td><td class="note">⑨ 两边的 GND 是同一个点，接哪个都行</td></tr>
+            <tr data-net="pm-3v3"><td><span class="sw" style="background:var(--w-3v3)"></span>⑨ <span class="mono">OUT</span></td><td>橙色排针 3.3V</td><td class="note"><b>先把 ⑨ 上 3V3 那对焊盘短接</b>，再用万用表量 OUT 到 GND 是不是 3.3 V，量准了才能接板子</td></tr>
+            <tr data-net="pm-gnd"><td><span class="sw" style="background:var(--w-gnd)"></span>⑨ <span class="mono">GND</span>（右边那个）</td><td>橙色排针 GND</td><td class="note">两头都是公针，用母对母杜邦线</td></tr>
+            <tr><td><span class="sw" style="background:var(--w-5v)"></span>⑨ <span class="mono">EN</span>、<span class="mono">PS</span></td><td>不接</td><td class="note">EN 是使能，板上一般自带上拉；接上电池没输出的话，把 EN 接到 VIN 试试。PS 悬空或接地是省电模式，睡眠电流才低，别接高</td></tr>
           </tbody>
         </table>
       </div>
@@ -624,15 +646,16 @@ svg.focusing [data-net].hot { opacity: 1; }
             <tr><td>④</td><td>DS3231 时钟模块</td><td class="num">1</td><td><span class="st have">已接好</span></td><td class="note">蓝板弯针款，板上另有 AT24C32</td></tr>
             <tr><td>⑤</td><td>CR2032 纽扣电池</td><td class="num">1</td><td><span class="st have">随④附带</span></td><td class="note">主电源断开时给 DS3231 计时</td></tr>
             <tr><td>⑥</td><td>7 键按键模块</td><td class="num">1</td><td><span class="st have">已有</span></td><td class="note">HS-KEY7P，自带 9 芯彩色排线；每个键带一个接 V 的电阻。G 接 3V3、V 接地，电阻当下拉用，Power 灯不亮。外壳按 150×20 mm 留位，未实测</td></tr>
-            <tr><td>⑦</td><td>锂电池 3.7V 2000mAh</td><td class="num">1</td><td><span class="st have">已有</span></td><td class="note">可充电，引线原来带 PH2.0 插头，和 ⑧ 的插座线序相反，剪掉后直接焊到 ⑧ 上。外壳里按 50×34×10 mm 占位，未实测</td></tr>
-            <tr><td>⑧</td><td>充电 + 3.3V/5V 电源模块</td><td class="num">1</td><td><span class="st have">已有</span></td><td class="note">2026-12-02 到货，照片 <code>vendor/battery.png</code>：USB-C 充电、开关键、电量灯，电池插座旁有 BAT、GND 焊孔。芯片型号没确认；先测睡眠时会不会自动断电，见下面的核对</td></tr>
-            <tr><td>⑨</td><td>杜邦线，公对公</td><td class="num">8</td><td><span class="st need">看情况</span></td><td class="note">按键排线另一头如果是母头，用它转接到开发板的母座；是公针就不用</td></tr>
-            <tr><td>⑩</td><td>杜邦线，母对母</td><td class="num">2</td><td><span class="st need">需准备</span></td><td class="note">⑧ 的 3V3、GND 接橙色排针，两头都是公针</td></tr>
-            <tr><td>⑪</td><td>USB-C 数据线</td><td class="num">1</td><td><span class="st have">已有</span></td><td class="note">烧录、看日志；上传用 460800 波特率</td></tr>
+            <tr><td>⑦</td><td>锂电池 3.7V 2000mAh</td><td class="num">1</td><td><span class="st have">已有</span></td><td class="note">可充电，引线原来带 PH2.0 插头，剪掉后直接焊到 ⑧ 的 B+、B− 上。实测 50×34×8 mm（2026-12-09）</td></tr>
+            <tr><td>⑧</td><td>TP4056 锂电池充电板</td><td class="num">1</td><td><span class="st have">已有</span></td><td class="note">2026-12-10 到货，照片 <code>vendor/power-boards.png</code>（下面那块蓝板，丝印 ZX-056）：USB-C 充电，带 DW01 保护，四根针 B+、B−、OUT+、OUT−。最早那块充电 + 3.3V/5V 一体模块排针上量不到任何电压，已退货</td></tr>
+            <tr><td>⑨</td><td>升降压稳压板 3.3V</td><td class="num">1</td><td><span class="st have">已有</span></td><td class="note">2026-12-10 到货，照片 <code>vendor/power-boards.png</code>（上面那块黑板）：VIN / EN / GND 进，OUT / GND 出，三对焊盘选 5V、4V2、3V3，带 PS 省电脚，1.5 µH 电感。<b>必须焊 3V3 那对</b>。单节锂电池 4.2 V 掉到 3.0 V 全程都能稳出 3.3 V；中途买错的 MP1584EN 是降压板，最低要 5.3 V 输入，已退货</td></tr>
+            <tr><td>⑩</td><td>杜邦线，公对公</td><td class="num">8</td><td><span class="st need">看情况</span></td><td class="note">按键排线另一头如果是母头，用它转接到开发板的母座；是公针就不用</td></tr>
+            <tr><td>⑪</td><td>杜邦线，母对母</td><td class="num">2</td><td><span class="st need">需准备</span></td><td class="note">⑨ 的 OUT、GND 接橙色排针，两头都是公针</td></tr>
+            <tr><td>⑫</td><td>USB-C 数据线</td><td class="num">1</td><td><span class="st have">已有</span></td><td class="note">烧录、看日志；上传用 460800 波特率</td></tr>
           </tbody>
         </table>
       </div>
-      <p class="tools">工具：万用表（量按键模块的电阻、以后量睡眠电流）、电烙铁（焊掉 DS3231 的 POWER 灯、把电池线焊到 ⑧ 上）。</p>
+      <p class="tools">工具：万用表（焊完 3V3 跳线后量 ⑨ 的输出、以后量睡眠电流）、电烙铁（焊 ⑨ 上的 3V3 跳线、把电池线焊到 ⑧ 的 B+/B− 上、焊掉 DS3231 的 POWER 灯）。</p>
     </section>
   </div>
 
@@ -646,15 +669,19 @@ svg.focusing [data-net].hot { opacity: 1; }
       <li><b>黑线 G 接 3V3，白线 V 接 GND（和模块丝印反着接，是故意的）。</b>模块上每个键有一个接到 V 的电阻：V 接地后它们成了下拉电阻，按键按下时把引脚接到 3.3 V。这样所有键都能叫醒睡眠中的芯片。Power 灯反接后不亮，也就不用焊掉了。不要把 G 插到 5V。</li>
       <li><b>确认按键是按下接 G。</b>按住 1 号键，蜂鸣档量 1 号针和 G 应该导通，松开就不通；反过来的模块要改固件。</li>
       <li><b>4 号键（绿线）挨着 P3 跳线帽。</b>P3 的用途还不清楚，先别拔；4 号键不灵时告诉我。</li>
-      <li><b>电池不用插座，直接焊。</b>电池插头和 ⑧ 的插座线序相反（卖家确认），插上会正负接反。剪掉插头（一次剪一根，剪完立刻包胶布，两根一起剪会让电池短路），线头剥 3 mm 上锡；红线从正面穿进插座 + 那边标 BAT 的孔，黑线穿进 − 那边标 GND 的孔，在背面焊好，每组两个孔用一个就行；只拆开正在焊的那根线的胶布；焊完用热熔胶或扎带固定，别让焊点受力。BAT、GND 两组孔是按丝印推断的，焊之前请卖家确认 BAT 两孔都是正极、GND 两孔都是负极。</li>
-      <li><b>先单独试 ⑧。</b>只接电池、按开关键开机，电量灯应该亮；插 USB-C 应该显示充电。有万用表的话量一下 ⑧ 的 3V3 和 GND，应该是 3.3V 左右，然后再接开发板。</li>
-      <li><b>只接 3V3，不接 5V。</b>⑧ 的 5V 接开发板 5V 引脚又要经过板载 AMS1117；两路一起接，两个稳压芯片会顶在一起。</li>
-      <li><b>先测会不会自动断电。</b>带开关键和电量灯的模块，很多是充电宝方案：负载很小时，过半分钟左右会自动关掉输出。日历睡着时只耗几十微安，一断电半夜就醒不过来。测法：接好后开机，等屏幕刷完再等 2 分钟，按开发板上的 RST。屏幕重新刷新，说明一直有电；没反应，就是模块断电了，这个模块不能用。</li>
-      <li><b>电池插头不要插到排针上。</b>橙色排针每列上下两针应该相通，插上去可能短路。</li>
-      <li><b>充电插 ⑧ 的 USB-C 口。</b>开发板上没有充电电路，它的 USB 口充不了电池。</li>
-      <li><b>插开发板的 USB 前，先拔掉 ⑧ 接到橙色排针的两根线。</b>烧录、看日志都一样，USB 和电池不要同时给板子供电。</li>
+      <li><b>第一步：焊 ⑨ 上的 3V3 跳线。</b>⑨ 右上角有三对焊盘，丝印 <span class="mono">5V</span>、<span class="mono">4V2</span>、<span class="mono">3V3</span>，用锡把 <b>3V3 那一对</b>短接。出厂可能一对都没短，也可能短在 5V 上 —— <b>把 5 V 接到开发板的 3.3V 针会烧掉板子</b>，所以这一步必须先做。</li>
+      <li><b>第二步：量 ⑨ 的输出，确认是 3.3 V 再往下接。</b>先只接电池 → ⑧ → ⑨ 这一段（⑨ 的 OUT、GND 先不接开发板）。万用表调直流 20 V 档，红表笔点 ⑨ 的 <span class="mono">OUT</span>，黑表笔点它旁边的 <span class="mono">GND</span>，读数应该在 3.25–3.35 V。读到 5 V 或 4.2 V 就是跳线焊错了；读到 0 V 先试把 <span class="mono">EN</span> 接到 <span class="mono">VIN</span>。<b>没量到 3.3 V 之前，不要接开发板。</b></li>
+      <li><b>电池接 B+/B−，不是 OUT+/OUT−。</b>认板上的丝印，不要认针的上下顺序。接反会立刻烧掉 ⑧。剪插头一次剪一根，剪完立刻包胶布（两根一起剪会短路电池）；线头剥 3 mm 上锡，焊完用热熔胶固定，别让焊点受力。</li>
+      <li><b>负载走 OUT+/OUT−，不要直接从 B+/B− 取电。</b>⑧ 上的 DW01 保护只管 OUT 那一路：从 OUT 取电，电池放到约 2.4 V 会自动断开；从 B 取电就没有过放保护，会把电池放坏。</li>
+      <li><b>⑨ 的 PS 脚悬空或接地，千万别接高。</b>PS 是省电模式脚：低电平时轻载自动进 PFM，静态电流几十微安，日历睡一天才撑得住；接高是强制 PWM，静态电流到毫安级，电池几天就空。</li>
+      <li><b>不接 5V 针。</b>开发板的 5V 针后面还有一个 AMS1117（约 5 mA 静态、1 V 压降）。3.3V 针直接进，绕开它。两路都接会让两个稳压器顶在一起。</li>
+      <li><b>⑨ 的输出并一个 470 µF 电容。</b>并在 OUT 和 GND 之间，正极朝 OUT。刷屏瞬间电流会跳，没有这个电容可能掉电重启。</li>
+      <li><b>电池线不要插到排针上。</b>橙色排针每列上下两针应该相通，插上去可能短路。</li>
+      <li><b>充电插 ⑧ 的 USB-C 口。</b>开发板上没有充电电路，它的 USB 口充不了电池。⑧ 上两颗灯：充电时一颗亮，充满换另一颗。</li>
+      <li><b>插开发板的 USB 前，先拔掉 ⑨ 接到橙色排针的两根线。</b>烧录、看日志都一样，USB 和电池不要同时给板子供电。</li>
       <li><b>电量检测不接。</b>按你的选择，GPIO34 分压电路不装；电池耗尽后屏幕会停在最后一页。</li>
-      <li><b>还没测过的：</b>电池供电和充电、模块会不会自动断电、睡满一整天、睡眠电流。</li>
+      <li><b>2026-12-10 已验证：</b>电池 3.87 V → ⑧ 的 OUT 3.8 V → ⑨ 的 OUT 3.27 V，接上橙色排针后整机点亮。⑨ 出厂时三对焊盘一对都没短，输出只有 0.51 V（芯片停振的残压），焊上 3V3 那对才正常。</li>
+      <li><b>还没测过的：</b>充电、睡满一整天、睡眠电流、刷屏时电压会不会被拉垮（掉到 3 V 以下或反复重启就是缺那个 470 µF 电容）。</li>
     </ul>
   </section>
 </div>
