@@ -648,7 +648,7 @@ svg.focusing [data-net].hot { opacity: 1; }
             <tr><td>⑥</td><td>7 键按键模块</td><td class="num">1</td><td><span class="st have">已有</span></td><td class="note">HS-KEY7P，自带 9 芯彩色排线；每个键带一个接 V 的电阻。G 接 3V3、V 接地，电阻当下拉用，Power 灯不亮。外壳按 150×20 mm 留位，未实测</td></tr>
             <tr><td>⑦</td><td>锂电池 3.7V 2000mAh</td><td class="num">1</td><td><span class="st have">已有</span></td><td class="note">可充电，引线原来带 PH2.0 插头，剪掉后直接焊到 ⑧ 的 B+、B− 上。实测 50×34×8 mm（2026-12-09）</td></tr>
             <tr><td>⑧</td><td>TP4056 锂电池充电板</td><td class="num">1</td><td><span class="st have">已有</span></td><td class="note">2026-12-10 到货，照片 <code>vendor/power-boards.png</code>（下面那块蓝板，丝印 ZX-056）：USB-C 充电，带 DW01 保护，四根针 B+、B−、OUT+、OUT−。最早那块充电 + 3.3V/5V 一体模块排针上量不到任何电压，已退货</td></tr>
-            <tr><td>⑨</td><td>升降压稳压板 3.3V</td><td class="num">1</td><td><span class="st have">已有</span></td><td class="note">2026-12-10 到货，照片 <code>vendor/power-boards.png</code>（上面那块黑板）：VIN / EN / GND 进，OUT / GND 出，三对焊盘选 5V、4V2、3V3，带 PS 省电脚，1.5 µH 电感。<b>必须焊 3V3 那对</b>。单节锂电池 4.2 V 掉到 3.0 V 全程都能稳出 3.3 V；中途买错的 MP1584EN 是降压板，最低要 5.3 V 输入，已退货</td></tr>
+            <tr><td>⑨</td><td>升降压稳压板 3.3V</td><td class="num">1</td><td><span class="st have">已有</span></td><td class="note">2026-12-10 到货，照片 <code>vendor/power-boards.png</code>（上面那块黑板）：VIN / EN / GND 进，OUT / GND 出，三对焊盘选 5V、4V2、3V3，带 PS 省电脚，1.5 µH 电感。<b>必须焊 3V3 那对</b>。单节锂电池 4.2 V 掉到 3.0 V 全程都能稳出 3.3 V；中途买错的 MP1584EN 是降压板，最低要 5.3 V 输入，已退货。<b>装进外壳时这块板要比照片转 180°</b>：OUT 朝左正对橙色排针（约 15 mm），VIN 朝右接 ⑧ 来的线，位置见 <code>enclosure/plate-layout.pdf</code></td></tr>
             <tr><td>⑩</td><td>杜邦线，公对公</td><td class="num">8</td><td><span class="st need">看情况</span></td><td class="note">按键排线另一头如果是母头，用它转接到开发板的母座；是公针就不用</td></tr>
             <tr><td>⑪</td><td>杜邦线，母对母</td><td class="num">2</td><td><span class="st need">需准备</span></td><td class="note">⑨ 的 OUT、GND 接橙色排针，两头都是公针</td></tr>
             <tr><td>⑫</td><td>USB-C 数据线</td><td class="num">1</td><td><span class="st have">已有</span></td><td class="note">烧录、看日志；上传用 460800 波特率</td></tr>
@@ -676,6 +676,7 @@ svg.focusing [data-net].hot { opacity: 1; }
       <li><b>⑨ 的 PS 脚悬空或接地，千万别接高。</b>PS 是省电模式脚：低电平时轻载自动进 PFM，静态电流几十微安，日历睡一天才撑得住；接高是强制 PWM，静态电流到毫安级，电池几天就空。</li>
       <li><b>不接 5V 针。</b>开发板的 5V 针后面还有一个 AMS1117（约 5 mA 静态、1 V 压降）。3.3V 针直接进，绕开它。两路都接会让两个稳压器顶在一起。</li>
       <li><b>⑨ 的输出并一个 470 µF 电容。</b>并在 OUT 和 GND 之间，正极朝 OUT。刷屏瞬间电流会跳，没有这个电容可能掉电重启。</li>
+            <li><b>所有板子、电池、⑧、⑨ 都装在托板背面</b>，后盖内侧空着，拆后盖不会拽到线。位置和走线见 <code>enclosure/plate-layout.pdf</code>（1:1，可以打印出来描）。电路板的铜柱要用 3 mm 的 —— 排针上插了杜邦头之后，5 mm 的会顶到后盖。</li>
       <li><b>电池线不要插到排针上。</b>橙色排针每列上下两针应该相通，插上去可能短路。</li>
       <li><b>充电插 ⑧ 的 USB-C 口。</b>开发板上没有充电电路，它的 USB 口充不了电池。⑧ 上两颗灯：充电时一颗亮，充满换另一颗。</li>
       <li><b>插开发板的 USB 前，先拔掉 ⑨ 接到橙色排针的两根线。</b>烧录、看日志都一样，USB 和电池不要同时给板子供电。</li>

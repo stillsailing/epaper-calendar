@@ -214,10 +214,10 @@ const PARTS = [
   { key: "keypad", name: "按键模块", color: 0xc2392f, note: "占位", layer: 0 },
   { key: "panel", name: "屏幕", color: 0xf3f2ec, note: "占位", layer: 1 },
   { key: "plate", name: "托板", color: 0xe0b43a, note: "打印 1 件", layer: 2 },
-  { key: "boards", name: "电路板", color: 0xc2392f, note: "示意，装配时定位", layer: 2 },
-  { key: "lid", name: "后盖", color: 0x2f62b4, note: "打印 1 件", layer: 3, opacity: 0.45 },
-  { key: "battery", name: "锂电池", color: 0xc2392f, note: "占位", layer: 3 },
-  { key: "power", name: "电源模块", color: 0xc2392f, note: "占位", layer: 3 },
+  { key: "boards", name: "电路板", color: 0xc2392f, note: "装在托板背面", layer: 2 },
+  { key: "battery", name: "锂电池", color: 0xc2392f, note: "贴在托板背面", layer: 2 },
+  { key: "power", name: "充电板 + 稳压板", color: 0xc2392f, note: "贴在托板背面", layer: 2 },
+  { key: "lid", name: "后盖", color: 0x2f62b4, note: "自己锯 1 件", layer: 3, opacity: 0.45 },
   { key: "foot", name: "支架", color: 0x3b8b58, note: "打印 2 件", layer: null },
 ];
 const hex = (c) => "#" + c.toString(16).padStart(6, "0");
@@ -237,7 +237,7 @@ for (const part of PARTS) {
 const [faceT, panelT, foamT, plateT, elecH, lidT] = P.stack;
 document.getElementById("stack").innerHTML = [
   ["边框正面", faceT], ["屏幕", panelT], ["泡棉双面胶", foamT], ["托板", plateT],
-  ["电路板、线材、电池空间", elecH], ["后盖", lidT],
+  [`板、线、电池（排针上的杜邦头占 ${mm(P.dupont[0])}）`, elecH], ["后盖", lidT],
 ].map(([name, t]) => `<tr><td>${name}</td><td class="num">${mm(t)} mm</td></tr>`).join("") +
   `<tr><td><b>合计</b></td><td class="num"><b>${mm(P.outer[2])} mm</b></td></tr>`;
 
@@ -245,7 +245,8 @@ document.getElementById("todo").innerHTML = [
   ["显示区位置（大小来自参数表，位置假定居中）", `${mm(P.active[0])} × ${mm(P.active[1])}`],
   ["按键模块", `${mm(P.keypad[0])} × ${mm(P.keypad[1])}`],
   ["最厚的一摞（定内部深度）", `${mm(P.stack[4])}`],
-  ["电源模块（含排针高度）", `${mm(P.power[0])} × ${mm(P.power[1])} × ${mm(P.power[2])}`],
+  ["充电板（预留，未实测）", `${mm(P.charger[0])} × ${mm(P.charger[1])}`],
+  ["稳压板（预留，未实测）", `${mm(P.regulator[0])} × ${mm(P.regulator[1])}`],
 ].map(([name, v]) => `<li><span>${name}</span><span class="num">${v} mm</span></li>`).join("");
 
 document.getElementById("source").innerHTML =

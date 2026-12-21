@@ -7,13 +7,17 @@
 // Export one part at a time, e.g.:
 //   openscad -D 'part="frame"' -o .build/enclosure/frame.stl enclosure/calendar_frame.scad
 //
-// Stack, front to back: frame face | panel | foam tape | plate (boards on its
-// back) | free space | lid. The lid is screwed to the frame's corner bosses
-// and presses the plate's pillars, which clamp the panel through the foam.
-// The plate is a flat sheet: boards are fixed wherever they fit, on standoffs
-// screwed through holes drilled at assembly. The Li-ion cell and its charge +
-// 3.3 V power module are taped inside the lid; the module's USB-C faces a slot
-// in the +X side wall for charging, the ESP32-L's USB-C a slot in the -X wall.
+// Stack, front to back: frame face | panel | foam tape | plate (everything
+// electrical on its back) | free space | lid. The lid is screwed to the frame's
+// corner bosses and presses the plate's pillars, which clamp the panel through
+// the foam.
+//
+// Since 2026-12-10 the plate's back carries all of it (user's choice): the three
+// boards on M2.5 standoffs through holes drilled at assembly, and the cell, the
+// TP4056 charge board and the buck-boost regulator on double-sided tape. Nothing
+// hangs from the lid any more, so the lid comes off without pulling any wire.
+// The ESP32-L's USB-C faces the -X wall and the TP4056's the +X wall; both
+// openings are drilled after assembly, to `prog_hole` / `charge_hole` below.
 
 part = "assembly"; // [assembly, exploded, frame, plate, lid, foot, panel, boards, keypad, battery, power]
 // true: export each part at its assembly position (used by build_viewer.py).
@@ -77,20 +81,31 @@ screw_d = 3.4;
 screw_head_d = 6.4;
 screw_head_t = 1.2;
 
-/* [Boards on the plate: rough sizes from photos, placed freely] */
+/* [Boards on the back of the plate: the 2026-12-10 layout] */
 // Nothing on the plate holds the boards: at assembly, hold each board where it
 // fits, drill through its mounting holes into the plate (PLA drills cleanly) and
-// fix it on M2.5 standoffs, or with foam tape. These stand-ins only check that
-// one sensible layout clears the walls, the pillars, the cell and the module.
+// fix it on M2.5 standoffs, or with foam tape.
 // [length (X), width (Y), PCB thickness, standoff height, x, y, rotation 0].
-// The DESPI-C73 takes the panel's short FPC, so it sits near the bottom edge.
-// Plugged into the ESP32-L the pair is about 100 mm long and would leave the
-// ESP32's USB-C against the button module, so they are joined by an 8-wire lead
-// instead and the ESP32-L sits at the -X wall with its USB-C facing it.
-esp32_board = [68, 53, 1.6, 5, -62, 15, 0];   // ESP32-L, measured 2026-12-09; USB-C on its -X edge
-adapter_board = [32, 42, 1.6, 5, 0, -24, 0];  // DESPI-C73, from vendor/settled.png; FPC socket on its -Y edge
-ds3231_board = [38, 22, 1.6, 5, 50, 22, 0];   // DS3231 module, the common ZS-042 size
+//
+// The positions are a real layout, not just a clearance check, and they follow
+// from where each board's connector has to end up (docs/enclosure.md):
+//   - ESP32-L hugs the -X wall so its USB-C can reach a drilled hole, with its
+//     "top" pin row (the one the key module and the orange 2x3 are on) facing
+//     +Y, i.e. the key module, so the 9-wire ribbon stays short. Plugged into
+//     the DESPI-C73 the pair would be about 100 mm long and push the USB-C into
+//     the key module, so an 8-wire lead joins them instead.
+//   - DESPI-C73 straddles the plate's flex-cable slot at the bottom centre; its
+//     8-pin header looks at the ESP32-L's +X edge, 12 mm away.
+//   - DS3231 sits right under the ESP32-L's "bottom" row, whose SDA/SCL end is
+//     at the -X (USB) end, so I2C is the shortest run on the plate.
+// Standoffs are 3 mm, not 5: a female Dupont plug on a 2.54 mm header stands
+// `dupont_h` above the PCB, and that is what sets `electronics_h`.
+esp32_board = [68, 53, 1.6, 3, -62, 8, 0];    // ESP32-L, measured 2026-12-09; USB-C on its -X edge
+adapter_board = [32, 42, 1.6, 3, 0, -24, 0];  // DESPI-C73, from vendor/settled.png; FPC socket on its -Y edge
+ds3231_board = [38, 22, 1.6, 3, -72, -34, 0]; // DS3231 module, the common ZS-042 size
 esp32_usb_h = 3.2;                            // ESP32-L's USB-C receptacle height above its PCB
+dupont_h = 15;                                // female Dupont plug on an upright male header, above the PCB
+dupont_flat = 6;                              // the same plug lying down, on the charge board's bent pins
 prog_slot_len = 30;                           // -X wall slot for the programming plug, along Y
 
 /* [Buttons on the top edge: HS-KEY7P, measured 2026-12-09] */
@@ -118,21 +133,40 @@ key_hole_d = 4.2;             // the stem is 3.5 mm across
 key_wall = 1.2;               // wall thickness left in the button recess
 keypad_guide_w = 3;
 
-/* [Battery and power module: placeholders, not measured] */
-// A Li-ion pouch cell and the charge + 3.3 V/5 V power module (seller image
-// vendor/charge.png), both taped to the inside of the lid, parts facing in. The
-// module's USB-C edge faces the +X wall, which has a notch for the charging
-// plug; the lid closes the notch. The module's on/off key faces in as well, so
-// it is only reachable with the lid off (or through an external button on P1).
+/* [Cell and the two power boards, taped to the back of the plate] */
+// The chain is cell -> TP4056 charge board -> buck-boost regulator -> the
+// ESP32-L's orange 2x3 header (docs/hardware.md, preview/wiring.html), and the
+// layout follows it, right to left across the plate:
+//   - the cell and the charge board are neighbours, because the cell's leads are
+//     already soldered to B+/B- and their length is fixed;
+//   - the charge board hugs the +X wall so its USB-C can reach a drilled hole;
+//   - the regulator sits in the band above the ESP32-L, 2.5 mm off its top edge
+//     and turned 180 degrees from how vendor/power-boards.png shows it, so OUT
+//     lands over the orange 2x3 header and VIN faces the charger. The 3.3 V pair
+//     -- the one run where drop and transients matter, the 470 uF cap not being
+//     fitted yet -- is then about 15 mm, the shortest wire in the box. That
+//     leaves the long run on the charger's output instead, which is the right
+//     way round: the regulator's own caps sit at both of its ends.
+// +X is the viewer's right seen from the back, which is how the plate is drawn
+// in enclosure/plate-layout.pdf.
 battery = [50, 34, 8];         // pouch length (X), width (Y), thickness; measured 2026-12-09
-battery_xy = [-50, -43];       // centre; +X is the viewer's right seen from the back
-power_module = [45, 30, 13];   // PCB length (X), width (Y), height incl. header pins
-power_xy = [74.5, -40];          // centre; the USB-C sits on its +X edge
+battery_xy = [46, -40];        // centre; the leads come off a short edge, toward the charger
+// Neither power board is measured. These are reserved envelopes with about a
+// millimetre of margin on the common sizes (Type-C TP4056 boards are 26 x 17,
+// this class of regulator 24 x 17); nothing else depends on them, so if the real
+// boards differ, only these four numbers change.
+charger = [26, 18];            // TP4056: USB-C on its +X edge, the four bent pins on its -X edge
+charger_xy = [83, -10];
+charger_h = 5;                 // PCB plus the USB-C shell
+regulator = [25, 18];          // turned 180 degrees: OUT/GND on its -X edge, VIN/EN/GND on +X
+regulator_xy = [-82, 46];
+regulator_h = 4;               // PCB plus the 1.5 uH inductor
+bulk_cap = [8, 12];            // the 470 uF across OUT/GND, standing up: diameter, height
 power_pcb_t = 1.6;
 usb_c = [9, 3.2];              // receptacle width (Y), height (Z)
-usb_plug = [12.5, 7];          // USB-C plug body, width by height: both slots fit it
-charge_slot_len = 24;          // +X wall slot for the charging plug, along Y (room to place the module)
-tape_t = 1;                    // double-sided tape under the cell and the module
+usb_plug = [12.5, 7];          // USB-C plug body, width by height: both openings fit it
+charge_slot_len = 24;          // +X wall slot for the charging plug, along Y
+tape_t = 1;                    // double-sided tape under the cell and the two boards
 
 /* [Lid] */
 keyhole_dx = 50;      // wall-hanging keyholes, distance from the centre
@@ -164,12 +198,16 @@ window_h = active_h + 2 * window_margin;
 // push the pocket down into the bottom wall, leaving no room for the posts.
 window_c = [-panel_w / 2 + active_x + active_w / 2, -panel_h / 2 + active_y + active_h / 2];
 boss_xy = [inner_w / 2 - boss_d / 2, inner_h / 2 - boss_d / 2];
-// Charging slot: centred on the module's USB-C, open toward the lid.
-usb_z = z_lid - tape_t - power_pcb_t - usb_c[1] / 2;  // receptacle centre, frame Z
-usb_notch = [max(charge_slot_len, usb_plug[0] + 2 * fit), z_lid - (usb_z - usb_plug[1] / 2 - fit)];  // Y, Z
-// Programming slot: a closed slot in the -X wall level with the ESP32-L's USB-C.
-prog_z = z_plate + plate_t + esp32_board[3] + esp32_board[2] + esp32_usb_h / 2;
-prog_slot = [max(prog_slot_len, usb_plug[0] + 2 * fit), usb_plug[1] + 2];  // Y, Z
+// The two USB openings, as [Y along the wall from the frame centre, Z from the
+// front face] of the receptacle centre. Both boards now sit on the plate, so
+// both openings are plain closed slots usb_plug wide and high; the user drills
+// them after assembly (usb_slots = false), which is why these are echoed.
+// Programming: the ESP32-L's USB-C in the -X wall. Charging: the TP4056's in +X.
+plate_back = z_plate + plate_t;
+prog_hole = [esp32_board[5], plate_back + esp32_board[3] + esp32_board[2] + esp32_usb_h / 2];
+charge_hole = [charger_xy[1], plate_back + tape_t + power_pcb_t + usb_c[1] / 2];
+prog_slot = [max(prog_slot_len, usb_plug[0] + 2 * fit), usb_plug[1] + 2];      // Y, Z
+charge_slot = [max(charge_slot_len, usb_plug[0] + 2 * fit), usb_plug[1] + 2];  // Y, Z
 // Posts the plate rests on, along the top and bottom edges between the panel
 // ridge and the wall, clear of the FPC gap and the button module. Nothing
 // clamps the plate: the double-sided foam tape bonds it to the panel, and the
@@ -221,7 +259,30 @@ echo(viewer = [
   ["foot", [foot_w, foot_d, foot_base, foot_slot, foot_pivot[0], foot_pivot[1], tilt]],
   ["keypad", [keypad_w, keypad_h, len(key_offsets)]],
   ["battery", battery],
-  ["power", power_module]
+  ["charger", [charger[0], charger[1], charger_h]],
+  ["regulator", [regulator[0], regulator[1], regulator_h]],
+  ["usb_holes", [prog_hole[0], prog_hole[1], charge_hole[0], charge_hole[1]]],
+  ["dupont", [dupont_h, esp32_board[3]]]
+]);
+// Read by enclosure/plate_layout.py, which draws the back of the plate 1:1.
+echo(layout = [
+  ["plate", [plate_w, plate_h, plate_y, plate_t]],
+  ["notch", plate_notch],
+  ["fpc", [fpc_x, fpc_w + 2, plate_bottom, -pocket_h / 2 + fpc_reach]],
+  ["inner", [inner_w, inner_h]],
+  ["boss", [boss_xy[0], boss_xy[1], boss_d]],
+  ["post", [post_xy[0], post_xy[1], post_d]],
+  ["esp32", esp32_board],
+  ["adapter", adapter_board],
+  ["ds3231", ds3231_board],
+  ["battery", [battery_xy[0], battery_xy[1], battery[0], battery[1], battery[2]]],
+  ["charger", [charger_xy[0], charger_xy[1], charger[0], charger[1], charger_h]],
+  ["regulator", [regulator_xy[0], regulator_xy[1], regulator[0], regulator[1], regulator_h]],
+  ["prog_hole", prog_hole],
+  ["charge_hole", charge_hole],
+  ["usb_plug", usb_plug],
+  ["keypad", [keypad_x, keypad_w, keypad_guide_y, key_span, key_count]],
+  ["depth", [electronics_h, dupont_h, plate_back, z_lid]]
 ]);
 assert(post_xy[1] + post_d / 2 < inner_h / 2 - 0.5, "posts collide with the wall; raise outer_h");
 assert(norm([boss_xy[0] - post_xy[0], boss_xy[1] - post_xy[1]]) > boss_d / 2 + fit + post_d / 2,
@@ -232,48 +293,63 @@ assert(key_hole_d + 0.5 < switch_body, "key hole wider than the switch body, whi
 assert(key_pitch > key_hole_d + 1, "key holes too close together");
 assert(keypad_z0 > face_t, "button module taller than the frame depth");
 assert(abs(keypad_x) + keypad_span + fit < post_xy[0] - post_d / 2, "button guides collide with the plate posts");
-// Boards, cell and module: inside the walls, clear of the pillars and the
-// bosses; the cell and the module clear of the boards (their parts stand taller
-// than the space left) and of each other; the module's USB-C edge against the
-// +X wall and the ESP32-L's against the -X wall, both slots clear of the bosses.
+// Everything electrical now sits on the back of the plate, so one set of checks
+// covers it all: on the plate, inside the walls, clear of the corner bosses, of
+// the button module and of each other, and low enough that the lid still closes.
+// The plate's four support posts are NOT checked: they stand in front of the
+// plate (z_plate tall), so nothing taped to its back can reach them.
 function board_box(b) = let(e = b[6] % 180 == 0 ? [b[0], b[1]] : [b[1], b[0]])
   [b[4] - e[0] / 2, b[5] - e[1] / 2, b[4] + e[0] / 2, b[5] + e[1] / 2];
 function overlaps(a, b) = a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3];
 function box(size, xy) = [xy[0] - size[0] / 2, xy[1] - size[1] / 2, xy[0] + size[0] / 2, xy[1] + size[1] / 2];
 function keypad_clear_box() = [keypad_x - keypad_span, keypad_guide_y - fit, keypad_x + keypad_span, inner_h / 2];
 function inside(b) = max(abs(b[0]), abs(b[2])) < inner_w / 2 - fit && max(abs(b[1]), abs(b[3])) < inner_h / 2 - fit;
-function hits_corners(b) = let(m = fit + max(post_d / 2, boss_d / 2))
-  [for (sx = [-1, 1], sy = [-1, 1], c = [post_xy, boss_xy])
-    if (overlaps(b, [sx * c[0] - m, sy * c[1] - m, sx * c[0] + m, sy * c[1] + m])) 1] != [];
+function hits_bosses(b) = let(m = fit + boss_d / 2)
+  [for (sx = [-1, 1], sy = [-1, 1])
+    if (overlaps(b, [sx * boss_xy[0] - m, sy * boss_xy[1] - m, sx * boss_xy[0] + m, sy * boss_xy[1] + m])) 1] != [];
+function on_plate(b) = b[1] > plate_bottom && b[3] < plate_top
+  && max(abs(b[0]), abs(b[2])) < plate_w / 2;
 battery_box = box(battery, battery_xy);
-power_box = box(power_module, power_xy);
+charger_box = box(charger, charger_xy);
+regulator_box = box(regulator, regulator_xy);
 boards = [esp32_board, adapter_board, ds3231_board];
-for (b = boards) {
+// Every item on the plate's back, with the height it needs above the plate.
+plate_items = concat(
+  [for (b = boards) [board_box(b), b[3] + b[2] + dupont_h, "a board"]],
+  // The two power boards take dupont_flat, not dupont_h: the charge board's pins
+  // are bent over, so a plug lies down on them, and the regulator's wires are
+  // soldered. What stands tall on the regulator is the 470 uF cap.
+  [[battery_box, tape_t + battery[2], "the cell"],
+   [charger_box, tape_t + charger_h + dupont_flat, "the charge board"],
+   [regulator_box, tape_t + max(power_pcb_t + bulk_cap[1], regulator_h + dupont_flat), "the regulator"]]);
+for (b = boards)
   assert(b[6] == 0, "board stand-ins are not rotated; swap length and width instead");
-  assert(inside(board_box(b)), "a board is outside the walls");
-  assert(!hits_corners(board_box(b)), "a board collides with a pillar or a boss");
-  assert(plate_t + b[3] + b[2] < electronics_h - 8, "a board sits too high to leave room for its parts");
+for (it = plate_items) {
+  assert(inside(it[0]), str(it[2], " is outside the walls"));
+  assert(on_plate(it[0]), str(it[2], " hangs off the plate"));
+  assert(!hits_bosses(it[0]), str(it[2], " collides with a corner boss"));
+  assert(!overlaps(it[0], keypad_clear_box()), str(it[2], " runs into the button module"));
+  // What has to fit above the plate: the part itself, plus a female Dupont plug
+  // on whatever header it has. That is what fixes electronics_h at 22.
+  assert(it[1] < electronics_h - 1, str(it[2], " is too tall for electronics_h"));
 }
-for (i = [0 : len(boards) - 2], j = [i + 1 : len(boards) - 1])
-  assert(!overlaps(board_box(boards[i]), board_box(boards[j])), "two boards overlap");
-for (b = boards) assert(!overlaps(board_box(b), keypad_clear_box()), "a board runs into the button module");
-for (b = [battery_box, power_box]) {
-  assert(inside(b), "battery or power module outside the walls");
-  assert(!hits_corners(b), "battery or power module collides with a pillar or a boss");
-  assert([for (bd = boards) if (overlaps(b, board_box(bd))) 1] == [], "battery or power module overlaps a board");
-}
-assert(!overlaps(battery_box, power_box), "battery overlaps the power module");
-assert(max(battery[2], power_module[2]) + tape_t < electronics_h - 1, "battery or power module too tall");
+for (i = [0 : len(plate_items) - 2], j = [i + 1 : len(plate_items) - 1])
+  assert(!overlaps(plate_items[i][0], plate_items[j][0]),
+         str(plate_items[i][2], " overlaps ", plate_items[j][2]));
+// The flex cable comes up through the plate's slot straight into the adapter's
+// socket, so the adapter is the only thing allowed over the slot.
+fpc_box = [fpc_x - (fpc_w + 2) / 2, plate_bottom, fpc_x + (fpc_w + 2) / 2, -pocket_h / 2 + fpc_reach];
+for (it = plate_items) assert(it[0] == board_box(adapter_board) || !overlaps(it[0], fpc_box),
+  str(it[2], " sits over the flex-cable slot"));
 if (usb_slots) {
-  assert(inner_w / 2 - power_box[2] < 1.5, "power module's USB-C edge too far from the +X wall");
-  assert(abs(power_xy[1]) + usb_notch[0] / 2 < boss_xy[1] - boss_d / 2 - 1, "charging slot runs into a boss");
+  assert(inner_w / 2 - charger_box[2] < 3, "the charge board's USB-C edge is too far from the +X wall");
   assert(inner_w / 2 + board_box(esp32_board)[0] < 3, "ESP32-L's USB-C edge too far from the -X wall");
-  assert(abs(esp32_board[5]) + prog_slot[0] / 2 < boss_xy[1] - boss_d / 2 - 1, "programming slot runs into a boss");
-  assert(prog_z + prog_slot[1] / 2 < z_lid - 2, "programming slot runs into the lid");
+  for (h = [[prog_hole, prog_slot], [charge_hole, charge_slot]]) {
+    assert(abs(h[0][0]) + h[1][0] / 2 < boss_xy[1] - boss_d / 2 - 1, "a USB opening runs into a boss");
+    assert(h[0][1] + h[1][1] / 2 < z_lid - 2, "a USB opening runs into the lid");
+    assert(h[0][1] - h[1][1] / 2 > plate_back - 1, "a USB opening runs into the plate");
+  }
 }
-// Every board must land on the plate, which stops short of the top bosses.
-for (b = boards) assert(board_box(b)[1] > plate_bottom && board_box(b)[3] < plate_top
-  && max(abs(board_box(b)[0]), abs(board_box(b)[2])) < plate_w / 2, "a board hangs off the plate");
 assert(plate_top > post_xy[1] - post_d / 2 + 1, "the plate no longer reaches the top posts");
 
 module rounded_rect(w, h, r, t) {
@@ -349,13 +425,13 @@ module frame() {
     window_cut();
     keypad_cut();
     if (usb_slots) {
-      // Charging slot in the +X wall, open toward the lid.
-      translate([inner_w / 2 - 1, power_xy[1] - usb_notch[0] / 2, z_lid - usb_notch[1]])
-        cube([wall + 2, usb_notch[0], usb_notch[1] + 1]);
-      // Programming slot in the -X wall, rounded ends; its top bridges when printed face down.
-      translate([-inner_w / 2 + 1, esp32_board[5], prog_z]) rotate([0, -90, 0])
-        linear_extrude(wall + 2) hull()
-          for (s = [-1, 1]) translate([0, s * (prog_slot[0] - prog_slot[1]) / 2]) circle(d = prog_slot[1]);
+      // Both openings are closed slots with rounded ends, level with their
+      // board's receptacle: charging in the +X wall, programming in the -X wall.
+      // Printed face down, a slot's top bridges.
+      for (s = [[1, charge_hole, charge_slot], [-1, prog_hole, prog_slot]])
+        translate([s[0] * (inner_w / 2 - 1), s[1][0], s[1][1]]) rotate([0, s[0] * 90, 0])
+          linear_extrude(wall + 2) hull()
+            for (e = [-1, 1]) translate([0, e * (s[2][0] - s[2][1]) / 2]) circle(d = s[2][1]);
     }
     at_corners(boss_xy) translate([0, 0, z_lid - pilot_depth]) cylinder(d = pilot_d, h = pilot_depth + 1);
   }
@@ -430,22 +506,27 @@ module board_dummies() {
     cube([8, usb_c[0], esp32_usb_h]);
 }
 
-// Pouch cell and power module, hanging from the lid's inner face (lid
-// coordinates: Z < 0 is inside the case).
+// Pouch cell, taped to the plate's back (plate coordinates, Z = 0 at its front).
 module battery_dummy() {
-  translate([battery_xy[0], battery_xy[1], -tape_t - battery[2]])
+  translate([battery_xy[0], battery_xy[1], plate_t + tape_t])
     linear_extrude(battery[2]) offset(2) square([battery[0] - 4, battery[1] - 4], center = true);
 }
 
+// The two power boards, also taped to the plate's back: the TP4056 with its
+// USB-C on the +X edge and its four bent pins on the -X edge, the regulator
+// turned round so OUT/GND face -X, with the 470 uF cap standing on that end.
 module power_dummy() {
-  l = power_module[0]; w = power_module[1];
-  translate([power_xy[0], power_xy[1], -tape_t]) {
-    translate([-l / 2, -w / 2, -power_pcb_t]) cube([l, w, power_pcb_t]);
-    // USB-C on the +X edge, slightly overhanging it.
-    translate([l / 2 - 7.5, -usb_c[0] / 2, -power_pcb_t - usb_c[1]]) cube([8, usb_c[0], usb_c[1]]);
-    // Header pins (3V3, 5V, GND) along the +Y edge, on/off key near the -Y edge.
-    translate([-l / 2 + 4, w / 2 - 6, -power_module[2]]) cube([l - 16, 5, power_module[2] - power_pcb_t]);
-    translate([0, -w / 2 + 3, -power_pcb_t - 3.5]) cube([6, 3.5, 3.5]);
+  translate([charger_xy[0], charger_xy[1], plate_t + tape_t]) {
+    translate([-charger[0] / 2, -charger[1] / 2, 0]) cube([charger[0], charger[1], power_pcb_t]);
+    translate([charger[0] / 2 - 7.5, -usb_c[0] / 2, power_pcb_t]) cube([8, usb_c[0], usb_c[1]]);
+    for (i = [0 : 3]) translate([-charger[0] / 2 - 2, -6 + i * 4, power_pcb_t]) cube([3, 1, 1]);
+  }
+  translate([regulator_xy[0], regulator_xy[1], plate_t + tape_t]) {
+    translate([-regulator[0] / 2, -regulator[1] / 2, 0]) cube([regulator[0], regulator[1], power_pcb_t]);
+    translate([4, 0, power_pcb_t + (regulator_h - power_pcb_t) / 2])
+      cube([7, 7, regulator_h - power_pcb_t], center = true);
+    translate([-(regulator[0] / 2 - bulk_cap[0] / 2 - 1), 0, power_pcb_t])
+      cylinder(d = bulk_cap[0], h = bulk_cap[1]);
   }
 }
 
@@ -466,12 +547,10 @@ module assembly(gap) {
   translate([0, 0, z_plate + 2 * gap]) {
     color("#c96") plate();
     color("#a33") board_dummies();
-  }
-  translate([0, 0, z_lid + 3 * gap]) {
-    color("#555", 0.8) lid();
     color("#a33") battery_dummy();
     color("#a33") power_dummy();
   }
+  translate([0, 0, z_lid + 3 * gap]) color("#555", 0.8) lid();
 }
 
 module place(z) {
@@ -482,8 +561,8 @@ module place(z) {
 if (part == "frame") frame();
 else if (part == "plate") place(z_plate) plate();
 else if (part == "lid") place(z_lid) lid();
-else if (part == "battery") place(z_lid) battery_dummy();
-else if (part == "power") place(z_lid) power_dummy();
+else if (part == "battery") place(z_plate) battery_dummy();
+else if (part == "power") place(z_plate) power_dummy();
 else if (part == "foot") foot();
 else if (part == "panel") panel_dummy();
 else if (part == "boards") place(z_plate) board_dummies();
