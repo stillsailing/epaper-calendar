@@ -11,6 +11,7 @@ namespace {
 constexpr const char *kPartitionLabel = "cache";  // partitions.csv
 constexpr const char *kStaging = "/new.png";
 constexpr size_t kCompareChunk = 512;
+constexpr size_t kBlockBytes = 4096;  // LittleFS block size on the ESP32.
 
 bool gTried = false, gMounted = false;
 File gReading;  // The file pngDecode() reads through readOpen().
@@ -117,17 +118,38 @@ bool cacheRemove(uint32_t date) {
   return LittleFS.remove(pagePath(date));
 }
 
-void cachePrune(uint32_t oldest) {
+void cachePrune(uint32_t oldest, uint32_t newest) {
   if (!cacheBegin()) return;
   std::vector<String> stale;
   File root = LittleFS.open("/");
   for (File file = root.openNextFile(); file; file = root.openNextFile()) {
     const String name = file.name();
-    if (dateOf(name) < oldest) stale.push_back("/" + name);
+    const uint32_t date = dateOf(name);
+    if (date < oldest || date > newest) stale.push_back("/" + name);
   }
   root.close();
   for (const String &path : stale) LittleFS.remove(path);
   Serial.printf("[cache] %u files removed; %u of %u KB used\n", static_cast<unsigned>(stale.size()),
                 static_cast<unsigned>(LittleFS.usedBytes() / 1024),
                 static_cast<unsigned>(LittleFS.totalBytes() / 1024));
+}
+
+void cacheMakeRoom(size_t bytes, uint32_t date) {
+  if (!cacheBegin()) return;
+  // Slack for LittleFS's own blocks and the page's .tag file.
+  const size_t need = bytes + 4 * kBlockBytes;
+  while (LittleFS.totalBytes() - LittleFS.usedBytes() < need) {
+    uint32_t latest = 0;
+    File root = LittleFS.open("/");
+    for (File file = root.openNextFile(); file; file = root.openNextFile()) {
+      const String name = file.name();
+      const uint32_t d = dateOf(name);
+      if (d > date && d > latest && name.endsWith(".png")) latest = d;
+    }
+    root.close();
+    if (!latest) return;
+    Serial.printf("[cache] Full; dropping %lu to make room for %lu\n", static_cast<unsigned long>(latest),
+                  static_cast<unsigned long>(date));
+    cacheRemove(latest);
+  }
 }

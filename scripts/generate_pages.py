@@ -607,7 +607,8 @@ def render_month(year, month):
 
 
 def render_fallback():
-    """Shown when the clock is unset or a date has no page; matches the almanac style."""
+    """Shown when the clock is unset (a day without a page gets the firmware's basic page
+    instead, scripts/basic_page.py); matches the almanac style."""
     image, draw = canvas()
     draw.text((40, 44), "电子日历", font=font("song_black", 30), fill=BLACK, anchor="ls")
     draw.rectangle((40, 60, 760, 63), fill=BLACK)
@@ -616,11 +617,12 @@ def render_fallback():
     draw.rectangle((70, 120, 160, 120 + 34 + 4 * 50), fill=RED)
     vertical(draw, 115, 137, "等待校时", "song_black", 46, WHITE)
 
-    draw.text((210, 190), "暂时无法显示今天的页面", font=font("song_black", 44), fill=BLACK,
+    draw.text((210, 190), "还不知道今天是几号", font=font("song_black", 44), fill=BLACK,
               anchor="ls")
-    draw.text((210, 240), "时钟未设置，或没有这一天的图片", font=font("hei_bold", 26), fill=RED,
+    draw.text((210, 240), "时钟没有设置，或时钟模块断过电", font=font("hei_bold", 26), fill=RED,
               anchor="ls")
-    draw.text((210, 312), "连接电脑后运行：", font=font("hei", 22), fill=BLACK, anchor="ls")
+    draw.text((210, 312), "长按最右键 3 秒配网会自动校时，或连接电脑后运行：", font=font("hei", 22),
+              fill=BLACK, anchor="ls")
     pill(draw, (420, 360), "python3 scripts/set_rtc.py", "din", 32, BLACK, YELLOW, pad=(18, 8))
 
     draw.rectangle((40, 444, 760, 445), fill=BLACK)

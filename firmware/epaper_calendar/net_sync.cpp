@@ -8,9 +8,17 @@
 
 namespace {
 
-constexpr int kMaxPageBytes = 256 * 1024;
+// The server's pages are 16-110 KB. A bigger one is refused rather than let it
+// crowd the 896 KB cache, which holds the sync window's eight days plus the page
+// being staged (when it runs short, cacheMakeRoom() gives up the latest days).
+constexpr int kMaxPageBytes = 128 * 1024;
 constexpr int32_t kConnectTimeoutMs = 8000;
-constexpr uint16_t kReadTimeoutMs = 10000;
+constexpr uint16_t kReadTimeoutMs = 10000;  // Headers, and any gap in the body.
+// Every wait stays well inside the 120 s task watchdog, which is fed between
+// pages and while a body streams in: the core's default handshake timeout is
+// 120 s by itself, and a body trickling in could otherwise take any time.
+constexpr unsigned long kHandshakeTimeoutS = 15;
+constexpr uint32_t kBodyTimeoutMs = 60000;
 
 // Roots the page host's certificate may chain to. Caddy gets certificates from
 // Let's Encrypt (ISRG Root X1 for RSA, X2 for ECDSA) or, as its fallback, from
@@ -119,6 +127,32 @@ const char kRootCerts[] =
     "-----END CERTIFICATE-----\n"
     ;
 
+// Copies a body of `size` bytes to `file`, calling `idle` as it goes. Returns
+// the bytes written: short after a gap of kReadTimeoutMs, kBodyTimeoutMs in
+// all, a closed connection or a failed write (the cache is full).
+int copyBody(HTTPClient &http, File &file, int size, void (*idle)()) {
+  NetworkClient *stream = http.getStreamPtr();
+  uint8_t buf[1024];
+  int total = 0;
+  const uint32_t start = millis();
+  uint32_t lastData = start;
+  while (stream && total < size && millis() - start < kBodyTimeoutMs) {
+    if (idle) idle();
+    const int ready = stream->available();
+    if (ready <= 0) {
+      if (!stream->connected() || millis() - lastData > kReadTimeoutMs) break;
+      delay(2);
+      continue;
+    }
+    const size_t want = min(sizeof(buf), static_cast<size_t>(min(ready, size - total)));
+    const int got = stream->read(buf, want);
+    if (got <= 0 || file.write(buf, got) != static_cast<size_t>(got)) break;
+    total += got;
+    lastData = millis();
+  }
+  return total;
+}
+
 }  // namespace
 
 uint32_t downloadPages(const char *urlFormat, const uint32_t *dates, size_t count,
@@ -126,6 +160,7 @@ uint32_t downloadPages(const char *urlFormat, const uint32_t *dates, size_t coun
   if (!cacheBegin()) return 0;
   NetworkClientSecure client;
   client.setCACert(kRootCerts);
+  client.setHandshakeTimeout(kHandshakeTimeoutS);
   HTTPClient http;
   http.setReuse(true);  // One TLS handshake for all the pages.
   http.setConnectTimeout(kConnectTimeoutMs);
@@ -154,6 +189,10 @@ uint32_t downloadPages(const char *urlFormat, const uint32_t *dates, size_t coun
     const String tag = cacheHas(date) ? cacheTag(date) : String();
     if (tag.length()) http.addHeader("If-None-Match", tag);
     const int code = http.GET();
+    // A reused connection must start at the next response: any body not read
+    // to the end (an error page, a page given up on) closes it instead, and the
+    // next page connects afresh.
+    bool drained = code == HTTP_CODE_NOT_MODIFIED;
     if (code < 0) {
       Serial.printf("[sync] %lu: %s\n", static_cast<unsigned long>(date),
                     HTTPClient::errorToString(code).c_str());
@@ -179,10 +218,12 @@ uint32_t downloadPages(const char *urlFormat, const uint32_t *dates, size_t coun
       if (size <= 0 || size > kMaxPageBytes) {
         error = "missing or too large Content-Length";
       } else {
+        cacheMakeRoom(size, date);
         File staged = cacheStage();
-        const int written = staged ? http.writeToStream(&staged) : -1;
+        const int written = staged ? copyBody(http, staged, size, idle) : -1;
         staged.close();
-        if (written != size) {
+        drained = written == size;
+        if (!drained) {
           error = "download incomplete or cache full";
           cacheUnstage();
         } else {
@@ -199,6 +240,7 @@ uint32_t downloadPages(const char *urlFormat, const uint32_t *dates, size_t coun
                       replaced ? "" : ", same as cached");
       }
     }
+    if (!drained) client.stop();
     http.end();
   }
   Serial.printf("[sync] %d downloaded, %d unchanged, %d not on the server, %d failed (%lu ms)\n",

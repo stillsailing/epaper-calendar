@@ -31,7 +31,13 @@ const char *cacheCommit(uint32_t date, const String &tag, bool &changed);
 // True if a page was cached for `date`.
 bool cacheRemove(uint32_t date);
 
-// Deletes the pages from before `oldest` and anything else left over.
-void cachePrune(uint32_t oldest);
+// Deletes the pages outside `oldest`..`newest` (dates beyond the sync window
+// would otherwise stay forever) and anything else left over.
+void cachePrune(uint32_t oldest, uint32_t newest);
+
+// Before staging a page of `bytes` for `date`: while the cache lacks the room,
+// deletes the cached page furthest after `date` (a later day, fetched again
+// later in the sync if it still fits), so nearer days come first.
+void cacheMakeRoom(size_t bytes, uint32_t date);
 
 #endif

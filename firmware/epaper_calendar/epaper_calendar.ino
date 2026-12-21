@@ -8,6 +8,7 @@
 
 #include "Display_EPD_W21.h"
 #include "Display_EPD_W21_spi.h"
+#include "basic_page.h"
 #include "calendar_store.h"
 #include "net_sync.h"
 #include "page_cache.h"
@@ -78,10 +79,10 @@ constexpr uint32_t kNtpTimeoutMs = 10000;
 // the midnight wake today's page is checked before the refresh, so a page
 // changed on the server is drawn once, new; the other days follow the refresh.
 // Holding the today key (kSyncHoldMs) syncs at any time. kPageUrl is a printf
-// format taking year, month and day; an unchanged page costs only an HTTP 304. Pages older than
-// kKeepPastDays are deleted. The server's pages average 66 KB (up to 110 KB),
-// so the 896 KB cache holds about a week: 8 pages are at most 612 KB, plus
-// one being downloaded.
+// format taking year, month and day; an unchanged page costs only an HTTP 304.
+// Cached pages outside the window (kKeepPastDays back, kSyncDays ahead) are
+// deleted. The server's pages average 35-66 KB (up to 110 KB), so the 896 KB
+// cache holds the window's 8 pages plus one being downloaded.
 constexpr const char *kPageUrl =
     "https://img.framepop.site/rishu2027-8df8b8ffbbb8/pages/%04u-%02u-%02u.png";
 constexpr int kSyncDays = 7;  // At most 32 (downloadPages' bit mask).
@@ -160,10 +161,12 @@ RTC_DATA_ATTR uint32_t gStatusKey = 0;
 // The date of the last sync attempt (0: none since power-on, or due again).
 RTC_DATA_ATTR uint32_t gSyncedDay = 0;
 
-// A page found and verified: downloaded (cache) or from the calendar
-// partition. Declared before the prototypes the Arduino preprocessor inserts.
+// A page found and verified: downloaded (cache), from the calendar partition,
+// or the basic page drawn from the date alone (basic_page.cpp). Declared before
+// the prototypes the Arduino preprocessor inserts.
+enum class From { Cache, Partition, Basic };
 struct PageSource {
-  bool cached;
+  From from;
   uint32_t key;
   PageRef ref;  // Calendar partition only.
 };
@@ -186,8 +189,9 @@ bool findPartition() {
 // only in the calendar partition.
 bool isDayKey(uint32_t key) { return key > 19000000 && key < kFestivalBase && key % 100; }
 
+// Every day has a page: without a downloaded or local one, the basic page.
 bool pageExists(uint32_t date) {
-  if (isDayKey(date) && cacheHas(date)) return true;
+  if (isDayKey(date) && !basicDecode(date, nullptr)) return true;
   PageRef page;
   return findPartition() && !storeFind(readPartition, gPartition->size, date, page);
 }
@@ -258,29 +262,41 @@ void panelRefreshAndOff(bool refresh) {
 }
 
 const char *decodePage(const PageSource &source, ChunkSink sink) {
-  return source.cached ? cacheDecode(source.key, sink)
-                       : storeDecode(readPartition, source.ref, sink);
+  switch (source.from) {
+    case From::Cache: return cacheDecode(source.key, sink);
+    case From::Partition: return storeDecode(readPartition, source.ref, sink);
+    case From::Basic: break;
+  }
+  return basicDecode(source.key, sink);
 }
 
-// Downloaded page first, then the calendar partition. Both are verified by a
-// full decode before the panel is touched.
+// Downloaded page first, then the calendar partition, then (day keys only) the
+// basic page. Each is verified by a full decode before the panel is touched.
 const char *findPage(uint32_t key, PageSource &source) {
   if (isDayKey(key) && cacheHas(key)) {
-    source = {true, key, {}};
+    source = {From::Cache, key, {}};
     const char *error = cacheDecode(key, nullptr);
     if (!error) return nullptr;
     Serial.printf("[calendar] Downloaded page %lu: %s; dropped, using the local page\n",
                   (unsigned long)key, error);
     cacheRemove(key);
   }
-  if (!findPartition()) return "no calendar partition; flash partitions.csv with the firmware";
-  source = {false, key, {}};
-  const char *error = storeFind(readPartition, gPartition->size, key, source.ref);
-  return error ? error : storeDecode(readPartition, source.ref, nullptr);
+  const char *error = "no calendar partition; flash partitions.csv with the firmware";
+  if (findPartition()) {
+    source = {From::Partition, key, {}};
+    error = storeFind(readPartition, gPartition->size, key, source.ref);
+    if (!error) error = storeDecode(readPartition, source.ref, nullptr);
+    if (!error) return nullptr;
+  }
+  if (!isDayKey(key) || basicDecode(key, nullptr)) return error;
+  Serial.printf("[calendar] Page %lu: %s; drawing the basic page\n", (unsigned long)key, error);
+  source = {From::Basic, key, {}};
+  return nullptr;
 }
 
-// Finds the page for `date` (falling back to the fallback page), verifies it,
-// then performs one full refresh and powers off the display driver.
+// Finds the page for `date` (a day without one gets the basic page; anything
+// else missing falls back to the fallback page, which says to set the clock),
+// verifies it, then performs one full refresh and powers off the display driver.
 bool showPage(uint32_t date) {
   PageSource source;
   const char *error = findPage(date, source);
@@ -298,8 +314,10 @@ bool showPage(uint32_t date) {
 
   // Same sequence as the vendor PIC_display() (vendor/ESP32-GDEP073E01.zip), fed
   // from flash instead of its image.h.
-  if (source.cached) {
+  if (source.from == From::Cache) {
     Serial.printf("[calendar] Showing downloaded page %lu\n", (unsigned long)source.key);
+  } else if (source.from == From::Basic) {
+    Serial.printf("[calendar] Showing the basic page for %lu\n", (unsigned long)source.key);
   } else {
     Serial.printf("[calendar] Showing page %lu (%lu bytes compressed)%s\n",
                   (unsigned long)source.ref.date, (unsigned long)source.ref.length,
@@ -651,7 +669,7 @@ bool syncBegin(LocalTime &now, bool force) {
     return false;
   }
   gSyncedDay = dateKey(now);
-  cachePrune(daysFrom(now, -kKeepPastDays));
+  cachePrune(daysFrom(now, -kKeepPastDays), daysFrom(now, kSyncDays - 1));
   return true;
 }
 
@@ -892,6 +910,13 @@ void setup() {
   if (!faulted) syncPages();
   // Re-read so time spent refreshing is accounted for.
   if (!readClock(now)) sleepFor(kRetrySeconds);
+  // A sync that ran past midnight chose its page by the old date, and the long
+  // sleep would leave yesterday up until tomorrow: wake at once instead, which
+  // runs the usual first-wake-of-the-day check and draws the new day.
+  if (!faulted && wantedKey(true, now) != gShownKey) {
+    Serial.println("[calendar] The page on the panel is no longer current; waking again now");
+    sleepFor(1);
+  }
   sleepFor(sleepSeconds(now));
 }
 

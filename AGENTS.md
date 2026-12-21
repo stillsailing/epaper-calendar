@@ -24,7 +24,7 @@ ESP32:  醒来 → 读 DS3231 → 选页面 → 解压并校验 → 刷屏（15�
           └── Wi-Fi 每日同步：NTP 校时 + 从 img.framepop.site 下载今天和之后 6 天的 PNG → LittleFS 缓存
 ```
 
-- **找页面的顺序**：下载缓存（只有日页面）→ 本地 `calendar` 分区 → fallback 页（key 0）。时钟无效时直接显示 fallback。
+- **找页面的顺序**：下载缓存（只有日页面）→ 本地 `calendar` 分区 → **基础页**（只限日页面，固件按日期自己画，`basic_page.cpp`）→ fallback 页（key 0）。所以只要时钟正常，任何一天都有日历；fallback 实际上只在时钟无效时出现。
 - **服务器上的页面**是用户另一个项目"日序 2027"（`~/Desktop/hub/dayform-calendar-2027`）导出的 PNG。地址见 `kPageUrl`，用 ETag 条件请求，没变时服务器回 304。公司网络拦截了 framepop.site，在 Mac 上测不了这个地址。
 - **本地页面**是这个仓库自己生成的"黄历风"页面，作为兜底，目前覆盖 2026-11-09 .. 2027-11-29。**2027 年 11 月之前要重新生成并烧录。**
 - **两种时钟模式**，开机时看 DS3231 有没有响应来决定：
@@ -41,12 +41,14 @@ ESP32:  醒来 → 读 DS3231 → 选页面 → 解压并校验 → 刷屏（15�
 | `page_cache.*` | 下载缓存（LittleFS，`/YYYYMMDD.png` 加 `.tag` 存 ETag） | `cacheCommit`、`cachePrune` |
 | `net_sync.*` | HTTPS 下载，内置根证书 | `downloadPages()` 返回"哪几天变了"的位掩码 |
 | `provision.*` | 配网热点和网页，连接已保存的 Wi-Fi，NTP | `runWifiPortal`、`wifiJoinSaved`、`networkTime`、`wifiOff` |
+| `basic_page.*`、`basic_font.h` | 基础页：按日期画大号日期、星期、整月月历；`basic_font.h` 由 `scripts/basic_page.py` 生成，不要手改 | `basicDecode()`；排版常量和 Python 版一一对应 |
 | `png_page.*` | 在设备上逐行解码 PNG，取六色中最近的颜色，不抖动 | `pngDecode` |
 | `rtc_ds3231.*` | DS3231 读写和日期换算 | `rtcRead` 返回 Ok、NotFound 或 TimeLost（OSF 标志） |
 | `Display_EPD_W21*`、`Display_EPD_W21_spi*` | 厂商屏幕驱动，基本原样保留 | BUSY 等待没有超时，靠 120 秒看门狗兜底 |
 | `partitions.csv` | 4 MB 分区表，Arduino 会自动使用 | 见 `docs/operations.md` 第 1 节 |
 | `scripts/generate_pages.py` | 生成本地页面、月历、fallback、电量、配网页，以及热点名称和密码 | `MONTH_GRID_*`、`FESTIVAL_PAGES`、`render_fallback()` |
 | `scripts/pack_calendar.py` | PNG → 打包数据（格式 v3） | `*_KEY` 常量、`build_blob`/`read_blob` |
+| `scripts/basic_page.py` | 基础页的字形生成器和 Python 参考实现，`--preview 日期 -o x.png` 出预览图 | `GROUPS`（要渲染哪些字）、`ops_for()`（排版） |
 | `scripts/data_info.py` | 看数据文件或从板子读回的数据覆盖哪些日期 | |
 | `scripts/calendar_info.py` | 农历、节气、节日，农历通过 JXA 调用 macOS 历法 | |
 | `scripts/convert_image.py` | 六色量化和预览（CIELAB 最近色） | |
@@ -64,6 +66,7 @@ ESP32:  醒来 → 读 DS3231 → 选页面 → 解压并校验 → 刷屏（15�
 - 特殊页面的 key：`*_KEY`（pack_calendar.py）↔ `k*Key`（.ino），`FESTIVAL_BASE` ↔ `kFestivalBase`。✔
 - 月历格子：`MONTH_GRID_*`（generate_pages.py）↔ `kMonthGrid*`（.ino）。✔
 - PNG 解码：`png_page.cpp` 的输出必须和 `pack_calendar.py` 的量化逐字节一致。✔（需要 clang++）
+- 基础页：`basic_page.cpp`、`scripts/basic_page.py` 的 `ops_for()`、`preview/calendar.html` 的 `basicPage()` 是同一套排版的三份实现，改一处要改三处。测试比对前两者逐像素一致 ✔；模拟器那份没有自动测试，改完用 node 比一下或者打开模拟器看。字形改了要重新运行 `python3 scripts/basic_page.py`，测试会检查 `basic_font.h` 和 `preview/basic-font.js` 是否最新 ✔。
 - 引脚：`.ino` 里的常量 ↔ `preview/wiring.html` ↔ `docs/hardware.md`。
 - 按键、翻页、超时的逻辑：`.ino` ↔ `preview/calendar.html`。
 - 分区表：改了以后要先上传固件，再重新 `flash_data.sh`；`cache` 会被重新格式化。
@@ -71,7 +74,7 @@ ESP32:  醒来 → 读 DS3231 → 选页面 → 解压并校验 → 刷屏（15�
 ## 构建和测试
 
 ```sh
-scripts/compile.sh                          # FQBN esp32:esp32:lolin32，ESP32 core 3.3.11；目前约 1.18 MB / 1.25 MB（90%）
+scripts/compile.sh                          # FQBN esp32:esp32:lolin32，ESP32 core 3.3.11；目前约 1.22 MB / 1.25 MB（93%），所剩不多
 python3 -m unittest discover -s scripts     # 37 个以上的测试；PNG 解码测试需要 clang++
 ```
 
@@ -101,6 +104,8 @@ python3 -m unittest discover -s scripts     # 37 个以上的测试；PNG 解码
 | 电池供电点亮 | ✅ 2026-12-10 |
 | 睡满一整天、睡眠电流、刷屏时的电压跌落 | ❌ 未测 |
 | 零点先查服务器、长按"今天"强制同步（2026-12-17 的改动） | ❌ 已编译，**还没上传** |
+| 缺页面时画基础页（2026-12-21） | ❌ 已编译，Mac 上逐像素测过，**还没上传** |
+| 审查修复（2026-12-21）：握手/下载超时与喂狗、连接复用、缓存窗口清理和腾位置、跨零点重醒 | ❌ 已编译，**还没上传**；网络异常路径只能上板或断网时观察 |
 | 2026-12-19 组装后显示 fallback 页 | ⚠️ 原因待查（见 `docs/operations.md` 第 9 节） |
 
 ## 相关路径

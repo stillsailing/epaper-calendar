@@ -6,3 +6,5 @@ firmware/epaper_calendar/Display_EPD_W21_spi.h -text
 vendor/*.zip -text
 docs/*.png -text
 enclosure/viewer.html -diff linguist-generated=true
+firmware/epaper_calendar/basic_font.h -diff linguist-generated=true
+preview/basic-font.js -diff linguist-generated=true

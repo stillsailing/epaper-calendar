@@ -16,7 +16,8 @@ find_esptool() {
   if [[ -n "${ESPTOOL_BIN:-}" ]]; then
     esptool_bin="$ESPTOOL_BIN"
   else
-    esptool_bin="$(ls -d "$HOME"/Library/Arduino15/packages/esp32/tools/esptool_py/*/esptool 2>/dev/null | sort -V | tail -1)"
+    # `|| true`: with no match, set -e would otherwise exit before the message below.
+    esptool_bin="$(ls -d "$HOME"/Library/Arduino15/packages/esp32/tools/esptool_py/*/esptool 2>/dev/null | sort -V | tail -1 || true)"
   fi
   if [[ -z "$esptool_bin" || ! -x "$esptool_bin" ]]; then
     echo "esptool not found. Install the ESP32 core in Arduino IDE or set ESPTOOL_BIN." >&2
@@ -31,10 +32,13 @@ log_flash() {
   echo "Recorded in docs/flash-log.md"
 }
 
-# Short commit of the checkout, marked "+uncommitted" when the firmware differs from it.
+# Short commit of the checkout, marked "+uncommitted" when the firmware differs
+# from it -- including new files, which Arduino compiles in too.
 firmware_version() {
   local rev
   rev="$(git -C "$project_root" rev-parse --short HEAD 2>/dev/null || echo unknown)"
-  if ! git -C "$project_root" diff --quiet HEAD -- firmware 2>/dev/null; then rev="$rev+uncommitted"; fi
+  if [[ -n "$(git -C "$project_root" status --porcelain --untracked-files=all -- firmware 2>/dev/null)" ]]; then
+    rev="$rev+uncommitted"
+  fi
   echo "$rev"
 }

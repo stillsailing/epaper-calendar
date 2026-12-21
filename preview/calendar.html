@@ -219,10 +219,12 @@ button.text:hover { border-color: var(--accent); }
   </aside>
 </div>
 
+<script src="basic-font.js"></script>
 <script>
 // ---- Mirrors firmware/epaper_calendar/epaper_calendar.ino ------------------
 const PAGES = "../.build/pages/";
 const SETTLE_MS = 1500;          // kSettleMs
+const SYNC_HOLD_MS = 2000;       // kSyncHoldMs: holding the today key fetches the latest pages
 const BROWSE_MS = 120000;        // kBrowseSeconds
 const GRID = { left: 40, right: 760, top: 116, bottom: 436 };  // kMonthGrid*
 const RADIUS = 6;                // kTodayRadius
@@ -283,6 +285,8 @@ const state = {
 };
 
 // ---- Page store: an <img> per file; a failed load means "no page" ----------
+// isDayKey(): a day without a file gets the basic page, as in the firmware.
+const isDayKey = (k) => k > 19000000 && k < 100000000 && k % 100 !== 0;
 const images = new Map();
 function loadPage(k) {
   const file = fileFor(k);
@@ -290,11 +294,95 @@ function loadPage(k) {
     images.set(file, new Promise((resolve) => {
       const img = new Image();
       img.onload = () => resolve(img);
-      img.onerror = () => resolve(null);
+      img.onerror = () => resolve(isDayKey(k) ? basicPage(k) : null);
       img.src = PAGES + file;
     }));
   }
   return images.get(file);
+}
+
+// basic_page.cpp: a plain calendar drawn from the glyphs in basic-font.js
+// (scripts/basic_page.py writes it with the firmware's basic_font.h).
+function basicPage(k) {
+  const font = window.BASIC_FONT;
+  if (!font) return null;
+  const bits = Uint8Array.from(atob(font.bits), (c) => c.charCodeAt(0));
+  const F = font.first, G = font.glyphs, adv = (g) => G[g][5];
+  const [y, m, d] = parts(fromKey(k));
+  const BLACK = [0, 0, 0], WHITE = [255, 255, 255], RED = [255, 0, 0];
+  const weekday = (yy, mm, dd) => (Math.floor(utc(yy, mm, dd) / DAY) + 3) % 7;  // Monday 0
+  const ops = [];
+  const rect = (x0, y0, x1, y1, color, radius = 0) => ops.push({ x0, y0, x1, y1, color, radius });
+  const glyph = (g, pen, base, color) => ops.push({ g, x0: pen + G[g][3], y0: base + G[g][4], color });
+  const width = (first, text) => [...text].reduce((w, c) => w + adv(first + +c), 0);
+  const run = (first, text, x, base, color) => {
+    for (const c of text) { glyph(first + +c, x, base, color); x += adv(first + +c); }
+  };
+  const wd = weekday(y, m, d), accent = wd >= 5 ? RED : BLACK;
+  const doy = Math.round((utc(y, m, d) - utc(y, 1, 1)) / DAY) + 1;
+
+  run(F.Digit, String(y), 40, 44, BLACK);
+  const month = F.Month + m - 1;
+  glyph(month, 400 - Math.floor(adv(month) / 2), 44, BLACK);
+  const doyText = String(doy).padStart(3, "0");
+  const x = 760 - adv(F.Day) - 8 - width(F.Digit, doyText);
+  glyph(F.Day, x, 44, BLACK);
+  run(F.Digit, doyText, x + adv(F.Day) + 8, 44, BLACK);
+  rect(40, 60, 760, 63, BLACK);
+  rect(40, 67, 760, 67, BLACK);
+
+  run(F.BigDigit, String(d), 210 - Math.floor(width(F.BigDigit, String(d)) / 2), 318, accent);
+  for (const [first, base] of [[F.WeekCn, 386], [F.WeekEn, 424]]) {
+    glyph(first + wd, 210 - Math.floor(adv(first + wd) / 2), base, accent);
+  }
+  rect(400, 84, 400, 436, BLACK);
+
+  const left = 424, cell = 48, top = 120, span = 436 - 120;
+  for (let col = 0; col < 7; col++) {
+    const g = F.GridHead + col;
+    glyph(g, left + col * cell + cell / 2 - Math.floor(adv(g) / 2), 104, col >= 5 ? RED : BLACK);
+  }
+  rect(left, 112, left + 7 * cell, 112, BLACK);
+  const firstCol = weekday(y, m, 1), days = daysInMonth(y, m);
+  const rows = Math.floor((firstCol + days + 6) / 7), half = Math.floor(-G[F.Digit][4] / 2);
+  for (let n = 1; n <= days; n++) {
+    const index = firstCol + n - 1, col = index % 7, row = Math.floor(index / 7);
+    const x0 = left + col * cell, x1 = left + (col + 1) * cell - 1;
+    const y0 = top + Math.floor(row * span / rows), y1 = top + Math.floor((row + 1) * span / rows) - 1;
+    let color = col >= 5 ? RED : BLACK;
+    if (n === d) { rect(x0 + 3, y0 + 2, x1 - 3, y1 - 2, RED, 6); color = WHITE; }
+    run(F.Digit, String(n), Math.floor((x0 + x1 + 1) / 2) - Math.floor(width(F.Digit, String(n)) / 2),
+        Math.floor((y0 + y1 + 1) / 2) + half, color);
+  }
+
+  const canvas = document.createElement("canvas");
+  canvas.width = 800; canvas.height = 480;
+  const ctx = canvas.getContext("2d");
+  const image = ctx.createImageData(800, 480);
+  const px = image.data;
+  px.fill(255);
+  const paint = (x, yy, [r, g, b]) => { const i = (yy * 800 + x) * 4; px[i] = r; px[i + 1] = g; px[i + 2] = b; };
+  for (const op of ops) {
+    if (op.g !== undefined) {
+      const [offset, w, h] = G[op.g], stride = (w + 7) >> 3;
+      for (let j = 0; j < h; j++) {
+        for (let i = 0; i < w; i++) {
+          if (bits[offset + j * stride + (i >> 3)] >> (7 - (i & 7)) & 1) paint(op.x0 + i, op.y0 + j, op.color);
+        }
+      }
+    } else {
+      const r = op.radius;
+      for (let yy = op.y0; yy <= op.y1; yy++) {
+        const cy = yy < op.y0 + r ? op.y0 + r : yy > op.y1 - r ? op.y1 - r : yy;
+        for (let xx = op.x0; xx <= op.x1; xx++) {
+          const cx = xx < op.x0 + r ? op.x0 + r : xx > op.x1 - r ? op.x1 - r : xx;
+          if ((xx - cx) ** 2 + (yy - cy) ** 2 <= r * r) paint(xx, yy, op.color);
+        }
+      }
+    }
+  }
+  ctx.putImageData(image, 0, 0);
+  return { src: canvas.toDataURL(), basic: true };
 }
 
 // ---- Serial log ---------------------------------------------------------------
@@ -408,7 +496,8 @@ async function showPage(key) {
   }
   document.getElementById("empty").hidden = true;
   const frame = todayFrame(key);
-  log(`Showing page ${key}${frame ? ", today marked" : ""}`);
+  if (img.basic) log(`Page ${key}: not found; drawing the basic page`);
+  log(img.basic ? `Showing the basic page for ${key}` : `Showing page ${key}${frame ? ", today marked" : ""}`);
   log("Waiting for refresh");
   await refreshEffect();
   for (const el of document.querySelectorAll("#page, .page-copy")) el.setAttribute("href", img.src);
@@ -431,6 +520,8 @@ async function showPage(key) {
 // service(): one pass of the awake loop.
 async function service() {
   if (state.busy) return;
+  // While the today key is down it may yet be held, so its redraw waits.
+  if (todayKey.down && !todayKey.held) return;
   if (Date.now() < state.quietUntil) return;
   // setup(): a low battery shows its page once, then the chip only sleeps.
   const wanted = state.batteryLow ? BATTERY : wantedKey();
@@ -465,8 +556,36 @@ for (const k of KEYS) {
   b.dataset.action = k.action;
   b.title = `${k.label} · GPIO${k.gpio} · 键盘 ${k.kbd}`;
   b.innerHTML = `<i></i><span>${k.label}</span><kbd>${k.kbd}</kbd>`;
-  b.addEventListener("click", () => press(k.action));
+  if (k.action === "today") {  // Acts on release, or after SYNC_HOLD_MS held.
+    b.addEventListener("pointerdown", (e) => { b.setPointerCapture(e.pointerId); todayDown(); });
+    for (const type of ["pointerup", "pointercancel"]) b.addEventListener(type, todayUp);
+  } else {
+    b.addEventListener("click", () => press(k.action));
+  }
   keysEl.append(b);
+}
+
+// The today key, as in service(): the press ends browsing and asks for a
+// redraw, which waits for the release; held SYNC_HOLD_MS it syncs first.
+const todayKey = { down: false, held: false, timer: 0 };
+async function todayDown() {
+  if (todayKey.down) return;
+  keysEl.querySelector('[data-action="today"]').classList.add("pressed");
+  if (state.busy || state.batteryLow) { await press("today"); return; }
+  todayKey.down = true; todayKey.held = false;
+  await onButton("today");
+  renderStatus();
+  todayKey.timer = setTimeout(() => {
+    todayKey.held = true;
+    log("Today key held: fetching the latest pages");
+    log("Wi-Fi sync is not simulated: no page changed");
+    state.force = wantedKey() !== state.shown;
+  }, SYNC_HOLD_MS);
+}
+function todayUp() {
+  keysEl.querySelector('[data-action="today"]').classList.remove("pressed");
+  clearTimeout(todayKey.timer);
+  todayKey.down = false;
 }
 async function press(action) {
   const b = keysEl.querySelector(`[data-action="${action}"]`);
@@ -485,7 +604,11 @@ document.addEventListener("keydown", (e) => {
   const action = KEYMAP[e.key] ?? KEYMAP[e.key.toLowerCase()];
   if (!action) return;
   e.preventDefault();
+  if (action === "today") { if (!e.repeat) todayDown(); return; }
   press(action);
+});
+document.addEventListener("keyup", (e) => {
+  if ((KEYMAP[e.key] ?? KEYMAP[e.key.toLowerCase()]) === "today") todayUp();
 });
 
 const todayInput = document.getElementById("today");
