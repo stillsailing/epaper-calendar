@@ -67,15 +67,18 @@ constexpr uint32_t kDebounceMs = 30;
 constexpr uint32_t kSettleMs = 1500;        // Wait for further presses before drawing.
 constexpr int64_t kBrowseSeconds = 120;     // Then return to today.
 constexpr uint32_t kSessionIdleMs = 30000;  // DS3231 mode: stay awake after a key wakes the chip.
+constexpr uint32_t kSyncHoldMs = 2000;      // Holding the today key this long fetches the latest pages.
 // Wi-Fi setup: hold the setup key this long; the hotspot then stays up at most
 // kPortalMs (it draws about 100 mA), and the today key cancels it.
 constexpr uint32_t kSetupHoldMs = 3000;
 constexpr uint32_t kPortalMs = 5 * 60 * 1000;
 constexpr uint32_t kNtpTimeoutMs = 10000;
-// Daily sync (docs/connectivity.md): after the midnight refresh, join the saved
-// Wi-Fi, set the clock from NTP and download the day pages for today and the
-// next kSyncDays - 1 days. kPageUrl is a printf format taking year, month and
-// day; an unchanged page costs only an HTTP 304. Pages older than
+// Daily sync (docs/connectivity.md): join the saved Wi-Fi, set the clock from
+// NTP and download the day pages for today and the next kSyncDays - 1 days. On
+// the midnight wake today's page is checked before the refresh, so a page
+// changed on the server is drawn once, new; the other days follow the refresh.
+// Holding the today key (kSyncHoldMs) syncs at any time. kPageUrl is a printf
+// format taking year, month and day; an unchanged page costs only an HTTP 304. Pages older than
 // kKeepPastDays are deleted. The server's pages average 66 KB (up to 110 KB),
 // so the 896 KB cache holds about a week: 8 pages are at most 612 KB, plus
 // one being downloaded.
@@ -97,7 +100,7 @@ constexpr uint32_t kSyncRetryMs = 3600000;  // Internal-clock mode, clock still 
 constexpr bool kBatterySense = false;       // Set true once the divider is wired.
 constexpr uint8_t kBatteryPin = 34;
 constexpr uint32_t kBatteryDivider = 2;     // Battery voltage / pin voltage.
-constexpr uint32_t kBatteryLowMv = 3400;    // About 1.13 V per AA cell; a Li-ion cell is nearly empty too.
+constexpr uint32_t kBatteryLowMv = 3400;    // A Li-ion cell is nearly empty here.
 constexpr uint32_t kBatteryAbsentMv = 2500; // Below this: no battery, running from USB.
 constexpr int kBatterySamples = 16;
 
@@ -110,7 +113,7 @@ constexpr int kMonthGridRight = 760;
 constexpr int kMonthGridTop = 116;
 constexpr int kMonthGridBottom = 436;
 constexpr int kTodayRadius = 6;  // Corner radius of today's block, pixels.
-// Panel codes, as in the vendor Color_get().
+// Panel codes, as in the vendor Color_get() (vendor/ESP32-GDEP073E01.zip).
 constexpr uint8_t kWhiteNibble = 0x1;
 constexpr uint8_t kYellowNibble = 0x2;
 constexpr uint8_t kRedNibble = 0x3;
@@ -139,7 +142,7 @@ constexpr uint32_t kShownFallback = UINT32_MAX - 1;  // Not a page key.
 // test_pack_calendar.py checks they match): the Wi-Fi setup page with the
 // hotspot's name, password and QR code, the "Wi-Fi saved" page, the battery
 // page, and the hotspot's name and password as text ("name\npassword"). Key 3
-// is kept for a Wi-Fi failure page.
+// is unused.
 constexpr uint32_t kWifiSetupKey = 1;
 constexpr uint32_t kWifiOkKey = 2;
 constexpr uint32_t kBatteryKey = 4;
@@ -293,7 +296,8 @@ bool showPage(uint32_t date) {
 
   if (!panelBegin()) return false;
 
-  // Same sequence as the vendor PIC_display(), fed from flash instead of image.h.
+  // Same sequence as the vendor PIC_display() (vendor/ESP32-GDEP073E01.zip), fed
+  // from flash instead of its image.h.
   if (source.cached) {
     Serial.printf("[calendar] Showing downloaded page %lu\n", (unsigned long)source.key);
   } else {
@@ -627,36 +631,52 @@ void wifiSetup() {
   gSyncedDay = 0;  // Download the pages before going back to sleep.
 }
 
-// Once a day: join the saved Wi-Fi, set the clock from NTP (which also sets a
-// DS3231 that lost its time) and download the coming day pages, then redraw
-// if the page on the panel changed. Without a saved network it does nothing.
-void syncPages() {
-  LocalTime now;
+// Starts a sync: joins the saved Wi-Fi, sets the clock from NTP (which also
+// sets a DS3231 that lost its time) and prunes old pages. Once a day unless
+// `force`; a failed attempt counts. False, with the radio off, when there is
+// nothing to do or no network (nothing is done without a saved one); otherwise
+// the caller downloads with syncDays() and ends with wifiOff().
+bool syncBegin(LocalTime &now, bool force) {
   bool clockOk = readClock(now);
-  if (clockOk && dateKey(now) == gSyncedDay) return;
-  if (clockOk) gSyncedDay = dateKey(now);  // One attempt a day, even a failed one.
+  if (!force && clockOk && dateKey(now) == gSyncedDay) return false;
+  if (clockOk) gSyncedDay = dateKey(now);
   if (!wifiJoinSaved(kJoinTimeoutMs, feedWatchdog)) {
     wifiOff();
-    return;
+    return false;
   }
   LocalTime network;
   if (networkTime(network, kNtpTimeoutMs)) setClock(network);
-  clockOk = readClock(now);
-  if (!clockOk) {
+  if (!readClock(now)) {
     wifiOff();
-    return;
+    return false;
   }
   gSyncedDay = dateKey(now);
-  uint32_t dates[kSyncDays];
-  for (int i = 0; i < kSyncDays; i++) dates[i] = daysFrom(now, i);
   cachePrune(daysFrom(now, -kKeepPastDays));
-  const uint32_t changed = downloadPages(kPageUrl, dates, kSyncDays, kSyncBudgetMs, feedWatchdog);
-  wifiOff();
+  return true;
+}
 
+// Downloads the day pages `from` to `to` - 1 days after today. True if the
+// page that belongs on the panel was among those that changed.
+bool syncDays(const LocalTime &now, int from, int to) {
+  uint32_t dates[kSyncDays];
+  const int count = to - from;
+  for (int i = 0; i < count; i++) dates[i] = daysFrom(now, from + i);
+  const uint32_t changed = downloadPages(kPageUrl, dates, count, kSyncBudgetMs, feedWatchdog);
   const uint32_t wanted = wantedKey(true, now);
-  bool redraw = wanted != gShownKey;
-  for (int i = 0; i < kSyncDays; i++) redraw |= (changed >> i & 1) && dates[i] == wanted;
-  if (redraw) {
+  for (int i = 0; i < count; i++) {
+    if ((changed >> i & 1) && dates[i] == wanted) return true;
+  }
+  return false;
+}
+
+// Once a day (or whenever `force`): download the coming day pages, then redraw
+// if the page on the panel changed.
+void syncPages(bool force = false) {
+  LocalTime now;
+  if (!syncBegin(now, force)) return;
+  const bool changed = syncDays(now, 0, kSyncDays);
+  wifiOff();
+  if (changed || wantedKey(true, now) != gShownKey) {
     logClock(true, now);
     updateDisplay(true, now, true);
   }
@@ -679,6 +699,19 @@ bool service() {
       wifiSetup();
       return true;
     }
+    // The press already asked for today; the latest pages come first, then
+    // today is redrawn (or stays, if the sync redrew it).
+    if (b.action == Action::Today && b.heldFor(kSyncHoldMs)) {
+      Serial.println("[calendar] Today key held: fetching the latest pages");
+      gForceRefresh = false;
+      syncPages(true);
+      if (readClock(now) && wantedKey(true, now) != gShownKey) gForceRefresh = true;
+      return true;
+    }
+  }
+  // While the today key is down it may yet be held, so its redraw waits.
+  for (const Button &b : gButtons) {
+    if (b.action == Action::Today && b.down && !b.held) return active;
   }
   if (static_cast<int32_t>(millis() - gQuietUntil) < 0) return active;
   if (gForceRefresh || wantedKey(clockOk, now) != gShownKey) {
@@ -812,12 +845,31 @@ void setup() {
     sleepUntilWakeKey();
   }
 
+  // The first timer wake of a new day: check today's page on the server before
+  // drawing, so a changed page is drawn once instead of the old one first. The
+  // radio is off during the refresh (it would add to the load on the battery's
+  // regulator) and joins again for the other days. No network: the cached page
+  // shows after at most the join timeout.
+  bool synced = false, todayChanged = false;
+  if (!faulted && !coldStart && !buttonWake && clockOk && dateKey(now) != gSyncedDay &&
+      wantedKey(clockOk, now) == dateKey(now) && syncBegin(now, false)) {
+    synced = true;
+    todayChanged = syncDays(now, 0, 1);
+    wifiOff();
+    feedWatchdog();
+  }
+
   if (faulted) {
     Serial.println("[calendar] Previous run faulted; display update skipped");
     gShownKey = wantedKey(clockOk, now);
   } else {
-    if (gShownKey == wantedKey(clockOk, now)) Serial.println("[calendar] Page already current");
-    updateDisplay(clockOk, now);
+    if (gShownKey == wantedKey(clockOk, now) && !todayChanged) Serial.println("[calendar] Page already current");
+    updateDisplay(clockOk, now, todayChanged);
+  }
+  if (synced) {
+    feedWatchdog();
+    if (wifiJoinSaved(kJoinTimeoutMs, feedWatchdog)) syncDays(now, 1, kSyncDays);
+    wifiOff();
   }
   // A key woke the chip and now acts as if pressed. The panel normally shows
   // today already, so the today key redraws only when a browsed page is up.

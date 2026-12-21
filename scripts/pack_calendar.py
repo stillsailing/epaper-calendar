@@ -29,7 +29,7 @@ import re
 import struct
 import sys
 import zlib
-from datetime import date, timedelta
+from datetime import date
 from pathlib import Path
 
 import convert_image as ci

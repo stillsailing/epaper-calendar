@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """Convert images to and from the GDEP073E01 six-color C array.
 
-The firmware's vendor PIC_display() reads one byte per pixel (800 x 480 =
-384,000 bytes) and maps each byte through Color_get(). This tool writes that
-exact format, so the output header is a drop-in replacement for image.h.
+The vendor sample (image.h in vendor/ESP32-GDEP073E01.zip) stores one byte per
+pixel (800 x 480 = 384,000 bytes), mapped through its Color_get(). This tool
+reads and writes that format. The firmware no longer uses it: it streams pages
+packed by pack_calendar.py, which reuses prepare() and quantize() from here. The
+CLI remains for previewing how an image comes out in the panel's six colors.
 
   encode  PNG/JPG/BMP -> C header (+ optional preview PNG)
   preview C header    -> PNG, using pure RGB stand-ins for the panel colors
@@ -232,7 +234,7 @@ def main(argv=None):
     enc.add_argument("-o", "--output", type=Path, required=True, help="header to write")
     enc.add_argument("--preview", type=Path, help="also write a PNG preview of the result")
     enc.add_argument("--name", type=c_identifier, default="gImage_1",
-                     help="array name (default: gImage_1, used by the sketch)")
+                     help="array name (default: gImage_1, as in the vendor sample)")
     enc.add_argument("--fit", choices=FITS, default="exact",
                      help="exact: require 800x480 (default); contain: letterbox; cover: crop")
     enc.add_argument("--rotate", type=int, choices=sorted(ROTATIONS), default=0,

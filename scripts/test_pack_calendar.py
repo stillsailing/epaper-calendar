@@ -1,7 +1,6 @@
 """Tests for pack_calendar.py and generate_pages.py. Run: python3 -m unittest discover -s scripts"""
 
 import re
-import struct
 import tempfile
 import unittest
 import zlib
@@ -11,6 +10,7 @@ from pathlib import Path
 from PIL import Image
 
 import convert_image as ci
+import data_info
 import generate_pages as gp
 import pack_calendar as pc
 
@@ -34,6 +34,17 @@ class Blob(unittest.TestCase):
                          (b"ECAL", 3, 3, 800, 480, len(blob)))
         dates = [pc.ENTRY.unpack_from(blob, 16 + 16 * i)[0] for i in range(count)]
         self.assertEqual(dates, [0, 20261109, 20261110])
+
+    def test_data_info_reads_a_partition_dump(self):
+        pages = {20261109: solid(0xE0), 20261111: solid(0xFF), 20261100: solid(0xFF),
+                 pc.FALLBACK_DATE: solid(0xFF)}
+        dump = pc.build_blob(pages) + b"\xff" * 4096  # an erased partition's tail
+        lines = data_info.describe(dump, date(2026, 11, 10))
+        self.assertIn("day pages: 2, 2026-11-09 .. 2026-11-11, missing 2026-11-10", lines)
+        self.assertIn("2026-11-10: MISSING", lines)
+        self.assertIn("special pages: fallback", lines)
+        with self.assertRaisesRegex(ValueError, "never flashed"):
+            data_info.describe(b"\xff" * 4096)
 
     def test_festival_markers(self):
         pages = {20261225: solid(0xE0), 20270101: solid(0xFF)}

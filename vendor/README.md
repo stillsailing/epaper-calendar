@@ -11,13 +11,11 @@ SHA-256：`3c0136e7bfc45925d134f3dd550813faac4dc7fd2023daa382db88649099a430`。
 
 压缩包中的工程位于 `ESP32/GDEP073E01/`。这里保留原始压缩包，便于随时比对厂商版本。
 
-以下文件复制到当前工程后保持字节一致：
+以下文件复制到当前工程：
 
-- `Display_EPD_W21.cpp`
-- `Display_EPD_W21.h`
-- `Display_EPD_W21_spi.cpp`
-- `Display_EPD_W21_spi.h`
-- `image.h`
+- `Display_EPD_W21_spi.cpp`、`Display_EPD_W21_spi.h`：与原厂字节一致。
+- `Display_EPD_W21.cpp`、`Display_EPD_W21.h`：2026-12-20 删掉了固件从不调用的函数和宏（`EPD_init_fast`、`Color_get`、`PIC_display`、`PIC_display_Clear`、`EPD_Display_*` 六个纯色演示、颜色宏和几个只有声明的函数）。留下的部分（`EPD_W21_Init`、`EPD_init`、`EPD_sleep`、`lcd_chkstatus` 和寄存器名）没改一个字节，仍是 CRLF 换行。要看删掉的原文，打开压缩包。
+- `image.h`（厂商示例图）：2026-12-20 从固件目录删除，只留在压缩包里；`scripts/test_convert_image.py` 直接从压缩包读它做比对。
 
 项目自己的入口 `epaper_calendar.ino` 替代原厂 `GDEP073E01.ino`，主要调整：
 
@@ -26,7 +24,6 @@ SHA-256：`3c0136e7bfc45925d134f3dd550813faac4dc7fd2023daa382db88649099a430`。
 - 使用普通全刷 `EPD_init()`，而不是原厂入口里的 `EPD_init_fast()`。
 - 页面数据从 Flash 的 calendar 分区读取，按厂商 `PIC_display()` 的时序（0x10 → 数据 → 0x12 → 等待 BUSY）发送；每个日期只刷新一次，然后调用原厂 `EPD_sleep()`。
 - 去掉入口里的连续纯色演示和最终清屏；刷新后主控进入深度睡眠。
-- `image.h` 原样保留在目录中，但入口不再包含它，所以不会编译进固件。
-- 保留原厂的底层驱动参数、图像编码和关闭屏幕驱动流程；驱动文件没有修改。
+- 保留原厂的底层驱动参数和关闭屏幕驱动流程；留下的驱动代码没有修改。
 
 原压缩包未附独立许可证文件；本项目不为厂商代码另行声明许可证。

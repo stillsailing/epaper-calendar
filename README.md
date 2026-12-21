@@ -2,11 +2,13 @@
 
 适用于 **ESP32-L + DESPI-C73 + GDEP073E01** 的离线电子日历。屏幕为 7.3 英寸、800 × 480、六色。实物主控是经典 ESP32；本项目不使用 ESP32E6-E01 / ESP32-S3 的配置。
 
-日历页面在 Mac 上提前生成，压缩后写入开发板 Flash。设备由 DS3231 时钟模块提供日期，每天零点后醒来，刷新当天的页面，然后深度睡眠到第二天。运行时不需要网络或后端服务。
+日历页面在 Mac 上提前生成，压缩后写入开发板 Flash。设备由 DS3231 时钟模块提供日期，每天零点后醒来，刷新当天的页面，然后深度睡眠到第二天。配好 Wi-Fi 后，每天还会从服务器下载“日序 2027”的页面，优先显示；不联网时照常用 Flash 里的页面。
 
 还没有 DS3231 时，固件会自动改用**内部时钟模式**：芯片保持唤醒，用晶振计时，必须一直插着 USB 电源（见下文）。
 
-> 当前状态：固件编译通过，存储读取和时钟驱动已在 Mac 上用模拟环境测试；**尚未在实物上运行**。屏幕方向、实际刷新时间、睡眠电流和 DS3231 接线都需要上板确认。
+> 当前状态（2026-12-20）：已在实物上跑通刷屏、DS3231、按键、配网、下载和电池供电，2026-12-19 装进外壳。还没测：睡满一整天、睡眠电流。哪些验证过、哪些没有，见 `AGENTS.md` 的“实物验证状态”。
+>
+> **烧录、校时、看日志、故障排查：见 `docs/operations.md`。板子上装的是哪个版本：见 `docs/flash-log.md`。**
 
 ## 需要的硬件
 
@@ -35,11 +37,8 @@ Homebrew 安装的 Python 默认禁止直接用 pip 装包（PEP 668），上面
 连接开发板后：
 
 ```sh
-# 1. 上传固件：Arduino IDE 点 →，或
-"/Applications/Arduino IDE.app/Contents/Resources/app/lib/backend/resources/arduino-cli" \
-  upload -p /dev/cu.usbserial-XXXX --fqbn esp32:esp32:lolin32 \
-  --board-options UploadSpeed=460800 \
-  --input-dir .build/epaper_calendar firmware/epaper_calendar
+# 1. 上传固件（或者在 Arduino IDE 里点 →，那样要自己在 docs/flash-log.md 里记一笔）
+scripts/upload_firmware.sh /dev/cu.usbserial-XXXX
 
 # 2. 写入页面数据（只写 calendar 分区，不影响固件）
 scripts/flash_data.sh /dev/cu.usbserial-XXXX
@@ -91,7 +90,8 @@ python3 scripts/set_rtc.py /dev/cu.usbserial-XXXX
   - 翻页键连按会累计，停手 1.5 秒后才刷屏，避免每按一次闪一次；
   - 翻到没有页面的日期时停在原处；
   - 翻看时 2 分钟不操作，或者过了零点，自动回到今天。
-- **今天：** 回到今天并强制重刷。
+- **今天：** 回到今天并强制重刷（松开时才刷，因为可能是长按）。
+- **长按今天 2 秒：** 立刻联网拉服务器上最新的页面（今天和之后 6 天，不受“每天一次”限制）。今天这页变了就刷成新的；没变就不刷，屏幕上的已经是最新。没配过网或连不上时，只是回到今天。联网期间屏幕没有提示，通常几秒，要下载新图时每张 10–20 秒。
 - **上个节日 / 下个节日：** 从正在看的日期往前或往后，跳到最近一个有节日页的日子（`generate_pages.py` 写的 `festivals.txt`，打包时变成页面数据里的节日标记）。
 - **月历：** 在当天页和这个月的整月月历之间切换。今天那一格显示成红底白字的圆角块：月历底图是提前画好的，固件在显示时给这一格换色。月历视图里按上一天、下一天翻的是整月（日期按月底截断，3 月 31 日 → 2 月 28/29 日）；按节日键或“今天”，回到单日页。
 - **时钟没设置时：** 只有“今天”有用。
@@ -123,12 +123,16 @@ DS3231 模式每次醒来：读取 DS3231 时间 → 如果日期变了，从 Fl
 
 ### 每日下载页面
 
-配过网以后，设备每天联网一次：零点刷完屏之后（上电、按键叫醒时则在 30 秒按键时间结束后），连上保存的 Wi-Fi → NTP 校时（顺便校准 DS3231）→ 下载今天和之后 6 天的页面 → 关掉 Wi-Fi → 睡觉。配网成功后，等这次按键时间结束就会下载一次。
+配过网以后，设备每天联网一次。
+
+- **零点：** 醒来后先连上保存的 Wi-Fi → NTP 校时（顺便校准 DS3231）→ 只问服务器今天这一页有没有变（变了就下载）→ 关掉 Wi-Fi → 刷屏 → 再连上 Wi-Fi 下载之后 6 天 → 关掉 Wi-Fi → 睡觉。这样服务器上换了图，零点只刷一次就是新图，不会先刷旧图再刷新图。连不上网时最多等 15 秒，照常显示缓存里的页面。（2026-12-17 起；之前是先刷屏再同步，变了再刷一次。）
+- **上电、按键叫醒时：** 先照常显示，30 秒按键时间结束后再同步，不让人等网络。配网成功后，等这次按键时间结束就会下载一次。
+- **随时：** 长按“今天” 2 秒，见上面的按键说明。
 
 - **页面地址：** 固件里的 `kPageUrl`，现在是 `https://img.framepop.site/rishu2027-8df8b8ffbbb8/pages/YYYY-MM-DD.png`（“日序 2027”，365 张）。换地址要改这个常量并重新上传固件。
 - **图片要求：** 800 × 480 的 PNG，最好已经只用屏幕的六种颜色（日序 2027 就是）。设备按最近色映射，不做抖动；照片之类先用 `convert_image.py` 转好再上传。单张不超过 256 KB，不支持隔行扫描和 16 位 PNG。
 - **显示顺序：** 下载的页面 → 本地烧录的页面 → `fallback.png`。下载的页面没有 2026 年 12 月的，这个月照常显示本地黄历页，2027-01-01 起换成日序。月历键、节日键仍用本地数据。
-- **更新：** 每次都带上次的 ETag 去问，服务器上的图没变只回 304，几乎不耗流量；换了图（同一个文件名）就重新下载，正在显示的那一页变了会马上重刷。服务器上删掉的图（404），设备也删掉缓存，回到本地页面。
+- **更新：** 每次都带上次的 ETag 去问，服务器上的图没变只回 304，几乎不耗流量；换了图（同一个文件名）就重新下载。零点会先查今天这页再刷屏；其他时候同步后，正在显示的那一页变了会马上重刷。白天在服务器上换了今天的图，长按“今天”就能马上换上。服务器上删掉的图（404），设备也删掉缓存，回到本地页面。
 - **缓存：** 存在 Flash 的 `cache` 分区（896 KB，LittleFS），保留昨天和未来 7 天，更早的自动删掉。服务器上的名画页平均每张 66 KB、最大 110 KB，任意连续 8 天最多 612 KB。每张下载后先完整解码一遍，解不出来就不用。
 - **失败时：** 连不上 Wi-Fi 或服务器就跳过，第二天再试，屏幕不受影响。HTTPS 用固件里内置的 Let's Encrypt 和 ZeroSSL 根证书校验服务器证书（不检查证书日期）。
 - **耗电：** 页面没变时实测一次同步 6–8 秒。每天通常只有新进窗口的 1 张要下载（约 66 KB），耗时需要实测。
@@ -142,7 +146,7 @@ DS3231 模式每次醒来：读取 DS3231 时间 → 如果日期变了，从 Fl
 3. 用能传输数据的 USB 线接入 Mac，选择新出现的 `/dev/cu.usbserial-…` 端口。
 4. 串口监视器波特率设为 **115200**。每个阶段都会输出以 `[calendar]` 开头的日志。
 
-2026-11-17 使用 Arduino CLI 1.5.1、ESP32 core 3.3.11 编译：程序 336,940 / 1,310,720 字节（25%），全局变量 23,852 / 327,680 字节（7%）。
+2026-12-17 使用 ESP32 core 3.3.11 编译：程序 1,184,696 / 1,310,720 字节（90%，主要是 Wi-Fi、HTTPS 和 LittleFS）。
 
 ## 项目结构
 
@@ -156,19 +160,26 @@ DS3231 模式每次醒来：读取 DS3231 时间 → 如果日期变了，从 Fl
 | `firmware/epaper_calendar/page_cache.*` | 下载页面的缓存（`cache` 分区，LittleFS） |
 | `firmware/epaper_calendar/png_page.*` | 在设备上逐行解码 PNG 页面，直接送给屏幕 |
 | `firmware/epaper_calendar/partitions.csv` | 4 MB Flash 分区：程序 1.25 MB，页面数据 1.81 MB，下载缓存 896 KB |
-| `firmware/epaper_calendar/Display_EPD_W21*` | 原样保留的厂商屏幕驱动 |
-| `firmware/epaper_calendar/image.h` | 厂商示例图，原样保留，**不再编译进固件** |
+| `firmware/epaper_calendar/Display_EPD_W21*` | 厂商屏幕驱动（删掉了没用到的函数，见 `vendor/README.md`） |
 | `scripts/generate_pages.py` | 生成每日页面、月历、fallback、“请更换电池”和配网页面 PNG |
 | `scripts/pack_calendar.py` | 页面 → 压缩数据文件 |
 | `scripts/convert_image.py` | 单张图片 ↔ 六色 C 数组 / 预览图 |
 | `scripts/compile.sh` | 只编译，不上传 |
-| `scripts/flash_data.sh` | 把页面数据写入已连接开发板的 calendar 分区 |
+| `scripts/upload_firmware.sh` | 把编译好的固件上传到已连接的开发板，并记入 `docs/flash-log.md` |
+| `scripts/flash_data.sh` | 把页面数据写入已连接开发板的 calendar 分区，并记入 `docs/flash-log.md` |
+| `scripts/read_data.sh`、`scripts/data_info.py` | 从板子读回页面数据（只读），看覆盖哪些日期 |
+| `scripts/esp_common.sh` | 上面几个脚本共用的函数 |
 | `scripts/set_rtc.py` | 通过 USB 串口校时 |
 | `docs/connectivity.md` | 联网方案：手机浏览器配网 + Wi-Fi 每日下载页面（都已实现，待上板验证） |
+| `docs/operations.md` | 烧录与维护手册：每步的命令、Flash 分区、故障排查 |
+| `docs/flash-log.md` | 烧录记录：板子上装的是哪个版本 |
+| `docs/dev-log.md` | 开发过程的详细记录（旧版 AGENTS.md 原文） |
+| `AGENTS.md`、`CLAUDE.md` | 给 AI agent 的项目说明（CLAUDE.md 只是引用 AGENTS.md） |
 | `docs/hardware.md` | GPIO、DS3231 接线、电池供电与电量检测、分区与数据格式 |
 | `preview/calendar.html` | 网页版日历模拟器：显示 `.build/pages/` 里的页面，按键逻辑和固件一致，浏览器直接打开 |
 | `preview/wiring.html` | 接线图：屏幕、DS3231、按键、电池怎么接，附接线表和材料清单，浏览器直接打开 |
 | `enclosure/calendar_frame.scad` | 相框模型（OpenSCAD，参数化）：现在的方案，只打印边框一件，外形 200 × 140 mm |
+| `enclosure/plate_layout.py`、`enclosure/plate-layout.pdf` | 托板背面排布：板子、电池、电源板的位置和走线，1:1 图纸可以直接打印来描位置 |
 | `enclosure/laser_cut.py`、`enclosure/laser-cut.pdf` | 激光切割版本（备选）：出 DXF 切割文件和核对用的 PDF，切割文件在 `.build/enclosure/laser/` |
 | `enclosure/build_viewer.py` | 导出 STL，生成 three.js 3D 预览页面 |
 | `enclosure/viewer.html` | 3D 预览页面，浏览器直接打开（由上面的脚本生成） |
@@ -181,7 +192,7 @@ DS3231 模式每次醒来：读取 DS3231 时间 → 如果日期变了，从 Fl
 python3 scripts/convert_image.py encode page.png -o page.h --preview page-preview.png
 python3 scripts/convert_image.py encode portrait.png -o page.h --rotate 90          # 480 × 800 竖版
 python3 scripts/convert_image.py encode photo.jpg -o page.h --fit cover --dither     # 照片
-python3 scripts/convert_image.py preview firmware/epaper_calendar/image.h -o preview.png
+python3 scripts/convert_image.py preview page.h -o preview.png                     # C 数组 → 预览图
 ```
 
 - 输出格式与厂商 `image.h` 相同（`gImage_1[384000]`，每像素 1 字节）。现在的固件不使用这种数组，这个工具主要用来预览页面在六色屏上的效果。

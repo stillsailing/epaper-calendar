@@ -27,7 +27,7 @@ uint32_t crc32Update(uint32_t crc, const uint8_t *data, size_t len) {
   return ~crc;
 }
 
-// The panel's colors with their codes, as in the vendor Color_get() and the
+// The panel's colors with their codes, as in the vendor Color_get() (vendor/ESP32-GDEP073E01.zip) and the
 // idealized RGB values of PALETTE in scripts/convert_image.py.
 struct PanelColor {
   uint8_t r, g, b, nibble;

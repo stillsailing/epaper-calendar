@@ -2,6 +2,7 @@
 
 import tempfile
 import unittest
+import zipfile
 from pathlib import Path
 
 from PIL import Image
@@ -9,24 +10,30 @@ from PIL import Image
 import convert_image as ci
 
 ROOT = Path(__file__).resolve().parent.parent
-VENDOR_HEADER = ROOT / "firmware/epaper_calendar/image.h"
+# The vendor sample image.h, read from the preserved ZIP.
+VENDOR_ZIP = ROOT / "vendor/ESP32-GDEP073E01.zip"
 VENDOR_PREVIEW = ROOT / "docs/vendor-sample.png"
+
+
+def vendor_header():
+    with zipfile.ZipFile(VENDOR_ZIP) as archive:
+        return archive.read("ESP32/GDEP073E01/image.h").decode("ascii")
 
 
 class VendorRoundTrip(unittest.TestCase):
     def test_header_renders_to_committed_preview(self):
-        data = ci.parse_header(VENDOR_HEADER.read_text(encoding="ascii"))
+        data = ci.parse_header(vendor_header())
         with Image.open(VENDOR_PREVIEW) as expected:
             self.assertEqual(ci.render(data).tobytes(), expected.convert("RGB").tobytes())
 
     def test_preview_encodes_back_to_vendor_bytes(self):
-        expected = ci.parse_header(VENDOR_HEADER.read_text(encoding="ascii"))
+        expected = ci.parse_header(vendor_header())
         with Image.open(VENDOR_PREVIEW) as source:
             data = ci.quantize(ci.prepare(source))
         self.assertEqual(data, expected)
 
     def test_written_header_parses_back(self):
-        data = ci.parse_header(VENDOR_HEADER.read_text(encoding="ascii"))
+        data = ci.parse_header(vendor_header())
         self.assertEqual(ci.parse_header(ci.to_header(data, "gImage_1", "x.png")), data)
 
 
