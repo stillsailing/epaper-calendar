@@ -48,7 +48,7 @@ ESP32:  醒来 → 读 DS3231 → 选页面 → 解压并校验 → 刷屏（15�
 | `partitions.csv` | 4 MB 分区表，Arduino 会自动使用 | 见 `docs/operations.md` 第 1 节 |
 | `scripts/generate_pages.py` | 生成本地页面、月历、fallback、电量、配网页，以及热点名称和密码 | `MONTH_GRID_*`、`FESTIVAL_PAGES`、`render_fallback()` |
 | `scripts/pack_calendar.py` | PNG → 打包数据（格式 v3） | `*_KEY` 常量、`build_blob`/`read_blob` |
-| `scripts/basic_page.py` | 基础页的字形生成器和 Python 参考实现，`--preview 日期 -o x.png` 出预览图 | `GROUPS`（要渲染哪些字）、`ops_for()`（排版） |
+| `scripts/basic_page.py` | 基础页的字形生成器和 Python 参考实现，`--preview 日期` 出预览图（默认写到 `.build/basic-page.png`） | `GROUPS`（要渲染哪些字）、`ops_for()`（排版） |
 | `scripts/data_info.py` | 看数据文件或从板子读回的数据覆盖哪些日期 | |
 | `scripts/calendar_info.py` | 农历、节气、节日，农历通过 JXA 调用 macOS 历法 | |
 | `scripts/convert_image.py` | 六色量化和预览（CIELAB 最近色） | |

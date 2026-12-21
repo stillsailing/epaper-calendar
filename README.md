@@ -164,7 +164,7 @@ DS3231 模式每次醒来：读取 DS3231 时间 → 如果日期变了，从 Fl
 | `firmware/epaper_calendar/partitions.csv` | 4 MB Flash 分区：程序 1.25 MB，页面数据 1.81 MB，下载缓存 896 KB |
 | `firmware/epaper_calendar/Display_EPD_W21*` | 厂商屏幕驱动（删掉了没用到的函数，见 `vendor/README.md`） |
 | `scripts/generate_pages.py` | 生成每日页面、月历、fallback、“请更换电池”和配网页面 PNG |
-| `scripts/basic_page.py` | 基础页：生成固件用的字形 `basic_font.h` 和模拟器用的 `preview/basic-font.js`；`--preview 日期` 出预览图 |
+| `scripts/basic_page.py` | 基础页：生成固件用的字形 `basic_font.h` 和模拟器用的 `preview/basic-font.js`；`--preview 日期` 出预览图，默认写到 `.build/basic-page.png` |
 | `scripts/pack_calendar.py` | 页面 → 压缩数据文件 |
 | `scripts/convert_image.py` | 单张图片 ↔ 六色 C 数组 / 预览图 |
 | `scripts/compile.sh` | 只编译，不上传 |

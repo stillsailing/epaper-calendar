@@ -8,7 +8,7 @@ render() below is the same layout in Python, drawing with the same bitmaps; the
 tests compare the two pixel for pixel, and --preview shows the result.
 
   python3 scripts/basic_page.py                     # rewrite basic_font.h
-  python3 scripts/basic_page.py --preview 2028-01-15 -o basic.png
+  python3 scripts/basic_page.py --preview 2028-01-15   # → .build/basic-page.png
 """
 
 import argparse
@@ -24,6 +24,7 @@ import generate_pages as gp
 
 ROOT = Path(__file__).resolve().parent.parent
 HEADER = ROOT / "firmware/epaper_calendar/basic_font.h"
+PREVIEW_PNG = ROOT / ".build/basic-page.png"  # gitignored
 PREVIEW_JS = ROOT / "preview/basic-font.js"  # the same glyphs for preview/calendar.html
 
 # Vendor byte codes, as convert_image.py uses them; the firmware works in nibbles.
@@ -219,10 +220,12 @@ def render(day, glyphs=None):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--preview", type=date.fromisoformat, help="render this date to a PNG")
-    parser.add_argument("-o", "--output", type=Path, default=Path("basic-page.png"))
+    parser.add_argument("-o", "--output", type=Path, default=PREVIEW_PNG,
+                        help="preview file (default: %(default)s)")
     args = parser.parse_args(argv)
     glyphs = build_glyphs()
     if args.preview:
+        args.output.parent.mkdir(parents=True, exist_ok=True)
         ci.render(render(args.preview, glyphs)).save(args.output)
         print(f"wrote {args.output}")
         return
